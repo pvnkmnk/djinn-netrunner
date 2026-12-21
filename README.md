@@ -98,6 +98,94 @@ Access the management console at `http://localhost`.
 
 ---
 
+## 🧑‍💻 Development Setup
+
+Working on the code (as opposed to running the appliance above) needs Go and,
+for the full stack, Docker. The repo declares its toolchain and task surface
+in [`mise.toml`](mise.toml); [mise](https://mise.jdx.dev/) is the recommended
+way to get a checkout ready, but nothing in that file is required — every task
+is a one-line wrapper around a plain `go` command.
+
+### Prerequisites
+- **Go 1.27.4** — CI, Docker, `backend/go.mod`, and `mise.toml` pin this
+  version together; keep them in agreement and never let tooling bump the
+  `go` directive.
+- **Docker + Docker Compose** — for the full dev stack (PostgreSQL, slskd,
+  server, worker) and the integration/E2E suites.
+- Optional but expected by the house rules: `rg` (ripgrep) instead of `grep`,
+  `sd` instead of `sed`, and `govulncheck` **v1.8.0** (pinned, never
+  `@latest`) for dependency vulnerability checks.
+
+### 1. Clone and install the toolchain
+```bash
+git clone https://github.com/pvnkmnk/djinn-netrunner.git
+cd djinn-netrunner
+
+# With mise (recommended): fetches the pinned Go and activates the repo env
+mise trust
+mise install
+```
+
+Without mise, install Go 1.27.4 yourself and use the plain commands below.
+
+### 2. Everyday commands
+```bash
+mise run vet          # go vet over the whole module — run before every PR
+mise run test         # CI test set (everything except the tagged integration suite)
+mise run test:all     # full non-tagged suite
+mise run build        # build server, worker, cli, and agent binaries
+mise run validate     # repo validation script (scripts/validate.sh / .ps1)
+```
+
+Plain equivalents, no mise required:
+```bash
+go -C backend vet ./...
+go -C backend test ./...
+go -C backend build ./cmd/server ./cmd/worker ./cmd/cli ./cmd/agent
+bash scripts/validate.sh        # PowerShell: pwsh -File scripts/validate.ps1
+```
+
+Before pushing, also vet the integration-tagged code and check dependencies:
+```bash
+go -C backend vet -tags integration ./...
+govulncheck -C backend ./...    # v1.8.0, pinned
+```
+
+### 3. Run it locally
+```bash
+# Full stack (PostgreSQL + slskd + server + worker), as in Quick Start
+cp .env.example .env   # then fill in credentials, see docs/SECRETS_MANIFEST.md
+docker compose up -d --build
+
+# Or individual entry points from source
+go -C backend run ./cmd/server    # web API + console
+go -C backend run ./cmd/worker    # background acquisition worker
+go -C backend run ./cmd/cli --help
+go -C backend run ./cmd/agent     # MCP server (stdio)
+```
+
+Secrets are named in `mise.toml`/`fnox.toml` and resolved by
+[fnox](https://github.com/jdx/fnox), never stored in the repo:
+`fnox exec -- mise run <task>` puts them in the environment for tasks that
+need them; plain tasks run without them. Every variable the project reads is
+catalogued in [docs/SECRETS_MANIFEST.md](docs/SECRETS_MANIFEST.md).
+
+### 4. Heavier suites
+```bash
+mise run integration  # integration suite; scripts/integration-tests.sh starts the stack
+mise run smoke        # smoke gate against a running stack
+mise run e2e          # Playwright E2E; the stack lifecycle is self-contained
+```
+
+### Before you change anything
+Read [AGENTS.md](AGENTS.md) for the house rules and
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the system shape. The short
+version: dependencies change via `go get` + `go mod tidy` followed by
+vet/test/build + `govulncheck`; pre-existing `gofmt` violations are left
+alone; and the merge gate is a reviewed PR with green checks.
+
+---
+
 ## 🛠️ Management CLI
 
 NetRunner includes a Go-native CLI for manual management and automation.
