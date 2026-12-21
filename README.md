@@ -107,7 +107,7 @@ way to get a checkout ready, but nothing in that file is required — every task
 is a one-line wrapper around a plain `go` command.
 
 ### Prerequisites
-- **Go 1.27.4** — CI, Docker, `backend/go.mod`, and `mise.toml` pin this
+- **Go 1.27.5** — CI, Docker, `backend/go.mod`, and `mise.toml` pin this
   version together; keep them in agreement and never let tooling bump the
   `go` directive.
 - **Docker + Docker Compose** — for the full dev stack (PostgreSQL, slskd,
@@ -126,7 +126,7 @@ mise trust
 mise install
 ```
 
-Without mise, install Go 1.27.4 yourself and use the plain commands below.
+Without mise, install Go 1.27.5 yourself and use the plain commands below.
 
 ### 2. Everyday commands
 ```bash
