@@ -156,13 +156,26 @@ govulncheck -C backend ./...    # v1.8.0, pinned
 # Full stack (PostgreSQL + slskd + server + worker), as in Quick Start
 cp .env.example .env   # then fill in credentials, see docs/SECRETS_MANIFEST.md
 docker compose up -d --build
+```
 
-# Or individual entry points from source
-go -C backend run ./cmd/server    # web API + console
-go -C backend run ./cmd/worker    # background acquisition worker
+Individual entry points from source need the environment the stack normally
+provides — a reachable `DATABASE_URL` (the Compose `postgres` hostname only
+resolves inside the Compose network; from the host use its published port or
+a local PostgreSQL/SQLite) and repo-root asset paths
+(`TEMPLATES_PATH`/`STATIC_FILES_PATH`, whose defaults are relative to the
+working directory and miss under `backend/`). The mise env in `mise.toml`
+sets the asset paths for you; secrets come from fnox (below):
+
+```bash
+fnox exec -- go -C backend run ./cmd/server    # web API + console
+fnox exec -- go -C backend run ./cmd/worker    # background acquisition worker
 go -C backend run ./cmd/cli --help
 go -C backend run ./cmd/agent     # MCP server (stdio)
 ```
+
+> The dev server listens on all interfaces and serves plain HTTP (login
+> cookies are not `Secure` outside TLS). Run it on a trusted network only,
+> or put it behind the Caddy/TLS setup in `ops/caddy/`.
 
 Secrets are named in `mise.toml`/`fnox.toml` and resolved by
 [fnox](https://github.com/jdx/fnox), never stored in the repo:
@@ -174,8 +187,19 @@ catalogued in [docs/SECRETS_MANIFEST.md](docs/SECRETS_MANIFEST.md).
 ```bash
 mise run integration  # integration suite; scripts/integration-tests.sh starts the stack
 mise run smoke        # smoke gate against a running stack
-mise run e2e          # Playwright E2E; the stack lifecycle is self-contained
+mise run e2e          # Playwright E2E; needs Node.js/npm and curl on PATH
 ```
+
+Two local-run caveats:
+
+- The integration stack publishes its ports (PostgreSQL, slskd, app) on all
+  host interfaces with test credentials, and the script leaves the stack
+  running afterwards. Run it on a trusted network and tear it down when
+  done (`docker compose -f docker-compose.integration.yml down`).
+- Local E2E reuses an already-running stack on port 8080
+  (`reuseExistingServer` outside CI) instead of rebuilding. After changing
+  source code, stop or rebuild the stack first, or the suite tests the
+  previous build.
 
 ### Before you change anything
 Read [AGENTS.md](AGENTS.md) for the house rules and
