@@ -31,8 +31,8 @@ SUBSONIC_ENABLED = "true"
 SLSKD_URL = "http://localhost:5030"
 
 [tools]
-# CI, Docker and go.mod pin 1.27.4 together; this pin agrees with them.
-go = "1.27.4"
+# CI, Docker and go.mod pin 1.27.5 together; this pin agrees with them.
+go = "1.27.5"
 
 [tasks.vet]
 description = "go vet over the whole module (run before every PR)"
