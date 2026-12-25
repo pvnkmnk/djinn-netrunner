@@ -15,6 +15,7 @@ import (
 	"github.com/pvnkmnk/netrunner/backend/internal/services"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -25,6 +26,9 @@ const (
 
 type AuthHandler struct {
 	db *gorm.DB
+
+	// passwordHasher is a test seam; nil uses bcrypt.GenerateFromPassword.
+	passwordHasher func([]byte, int) ([]byte, error)
 
 	// bootstrapAdminEmail is the address configured as BOOTSTRAP_ADMIN_EMAIL.
 	// Registration still hardcodes the user role; this is applied immediately
@@ -69,6 +73,13 @@ func NewAuthHandlerWithPolicy(db *gorm.DB, bootstrapAdminEmail, bootstrapAdminSe
 
 func NewAuthHandler(db *gorm.DB) *AuthHandler {
 	return &AuthHandler{db: db}
+}
+
+func (h *AuthHandler) hashRegistrationPassword(password string) ([]byte, error) {
+	if h.passwordHasher != nil {
+		return h.passwordHasher([]byte(password), BcryptCost)
+	}
+	return bcrypt.GenerateFromPassword([]byte(password), BcryptCost)
 }
 
 // NewAuthHandlerWithBootstrapAdmin returns a handler that promotes the account
@@ -124,18 +135,19 @@ func (h *AuthHandler) Register(c fiber.Ctx) error {
 	}
 	payload.Email = strings.ToLower(strings.TrimSpace(addr.Address))
 
-	// Check if user exists — return identical response to prevent user enumeration
-	// Use case/whitespace-insensitive match for transitional safety with legacy non-normalized data.
+	// Every valid registration does the same expensive password-hashing work
+	// before account lookup, so the duplicate path does not skip bcrypt cost 12.
+	hashedPassword, err := h.hashRegistrationPassword(payload.Password)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "failed to hash password"})
+	}
+
+	// Check if user exists — return the same response to prevent user enumeration.
+	// Use case/whitespace-insensitive matching for legacy non-normalized data.
 	var existing database.User
 	if err := h.db.Where("LOWER(TRIM(email)) = ?", payload.Email).First(&existing).Error; err == nil {
 		slog.Info("Duplicate registration attempt", "email", payload.Email, "ip", c.IP())
 		return c.Status(201).JSON(fiber.Map{"status": "ok"})
-	}
-
-	// Hash password with secure cost factor (OWASP recommended: 12+)
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(payload.Password), BcryptCost)
-	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "failed to hash password"})
 	}
 
 	user := database.User{
@@ -144,8 +156,18 @@ func (h *AuthHandler) Register(c fiber.Ctx) error {
 		Role:         "user", // Hardcoded to prevent privilege escalation during registration
 	}
 
-	if err := h.db.Create(&user).Error; err != nil {
+	// The lookup above can race with another registration. Let the unique email
+	// index arbitrate atomically and treat its conflict as the same acknowledgement.
+	result := h.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "email"}},
+		DoNothing: true,
+	}).Create(&user)
+	if result.Error != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "failed to create user"})
+	}
+	if result.RowsAffected == 0 {
+		slog.Info("Duplicate registration attempt", "email", payload.Email, "ip", c.IP())
+		return c.Status(201).JSON(fiber.Map{"status": "ok"})
 	}
 
 	// A correct enrollment code is recorded on the account, whatever address it

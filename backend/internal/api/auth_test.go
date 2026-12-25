@@ -29,7 +29,15 @@ func setupTestDBForAuth(t *testing.T) *gorm.DB {
 func TestRegister_ReturnsSameCreatedResponseWithoutSessionCookie(t *testing.T) {
 	db := setupTestDBForAuth(t)
 	app := fiber.New()
-	app.Post("/register", NewAuthHandler(db).Register)
+	handler := NewAuthHandler(db)
+	hashCalls := 0
+	handler.passwordHasher = func(password []byte, cost int) ([]byte, error) {
+		hashCalls++
+		assert.Equal(t, BcryptCost, cost)
+		assert.Equal(t, "correct-horse-battery-staple", string(password))
+		return []byte("test-password-hash"), nil
+	}
+	app.Post("/register", handler.Register)
 
 	body, err := json.Marshal(map[string]string{
 		"email":    "register-no-session@example.com",
@@ -71,6 +79,61 @@ func TestRegister_ReturnsSameCreatedResponseWithoutSessionCookie(t *testing.T) {
 		var trailing any
 		assert.ErrorIs(t, decoder.Decode(&trailing), io.EOF)
 	}
+	assert.Equal(t, 2, hashCalls, "new and duplicate registrations must both perform password hashing")
+}
+
+func TestRegister_ConcurrentEmailInsertRaceReturnsCreatedWithoutSessionCookie(t *testing.T) {
+	db := setupTestDBForAuth(t)
+	const email = "registration-race@example.com"
+	competitorInserted := false
+	var competitorInsertErr error
+	callbackName := "test:registration-race-insert"
+	err := db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if competitorInserted || tx.Statement.Table != "users" || tx.RowsAffected != 0 {
+			return
+		}
+		competitorInserted = true
+		competitorInsertErr = db.Create(&database.User{
+			Email:        email,
+			PasswordHash: "competing-hash",
+			Role:         "user",
+		}).Error
+	})
+	if !assert.NoError(t, err) {
+		return
+	}
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(callbackName) })
+
+	handler := NewAuthHandler(db)
+	handler.passwordHasher = func([]byte, int) ([]byte, error) {
+		return []byte("registration-hash"), nil
+	}
+	app := fiber.New()
+	app.Post("/register", handler.Register)
+	body, err := json.Marshal(map[string]string{
+		"email":    email,
+		"password": "correct-horse-battery-staple",
+	})
+	if !assert.NoError(t, err) {
+		return
+	}
+	req := httptest.NewRequest("POST", "/register", bytes.NewBuffer(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if !assert.NoError(t, err) {
+		return
+	}
+	defer resp.Body.Close()
+	assert.True(t, competitorInserted, "the test must insert a competing account after the duplicate lookup")
+	assert.NoError(t, competitorInsertErr)
+	assert.Equal(t, http.StatusCreated, resp.StatusCode)
+	assert.Empty(t, resp.Header.Values("Set-Cookie"))
+	var response map[string]string
+	assert.NoError(t, json.NewDecoder(resp.Body).Decode(&response))
+	assert.Equal(t, map[string]string{"status": "ok"}, response)
+	var count int64
+	assert.NoError(t, db.Model(&database.User{}).Count(&count).Error)
+	assert.Equal(t, int64(1), count, "the competing registration should be the only user row")
 }
 
 func TestAuthFlow(t *testing.T) {
