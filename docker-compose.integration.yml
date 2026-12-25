@@ -25,8 +25,8 @@ services:
       - slskd-integration-data:/app
       - slskd-integration-downloads:/downloads
     ports:
-      - "15030:5030"
-      - "12234:${SLSKD_SLSK_PORT:-2234}"
+      - "127.0.0.1:15030:5030"
+      - "127.0.0.1:12234:${SLSKD_SLSK_PORT:-2234}"
     networks:
       - netrunner-integration
     healthcheck:
@@ -69,7 +69,7 @@ services:
       navidrome-integration:
         condition: service_healthy
     ports:
-      - "18080:8080"
+      - "127.0.0.1:18080:8080"
     networks:
       - netrunner-integration
     healthcheck:
@@ -97,7 +97,7 @@ services:
       - ./backend/internal/integration/testdata/navidrome-seed:/music:ro
       - navidrome-integration-data:/data
     ports:
-      - "14533:4533"
+      - "127.0.0.1:14533:4533"
     networks:
       - netrunner-integration
     healthcheck:
@@ -123,7 +123,7 @@ services:
     volumes:
       - integration-db-data:/var/lib/postgresql/data
     ports:
-      - "15432:5432"
+      - "127.0.0.1:15432:5432"
     networks:
       - netrunner-integration
     healthcheck:
