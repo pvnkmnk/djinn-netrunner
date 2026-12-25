@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: NETRUNNER management API
-  version: 1.0.0
+  version: 1.1.0
   description: >-
     The additive, session-authenticated management contract for an existing
     NETRUNNER appliance. Subsonic/OpenSubsonic /rest endpoints are a separate
@@ -527,6 +527,25 @@ components:
         job_id:
           type: integer
           format: int64
+    ContractOnlyFutureDecisionFields:
+      type: object
+      description: >-
+        Reserved field names for a future listening-decision contract. This
+        schema is not referenced by any operation in management API v1.1.0;
+        it does not define runtime support or allowed values.
+      properties:
+        mode:
+          description: >-
+            Reserved only. JSON type, allowed values, and behavior are
+            intentionally unspecified in this contract-only revision.
+        policy_snapshot:
+          description: >-
+            Reserved only. JSON type, value shape, and behavior are
+            intentionally unspecified in this contract-only revision.
+        candidate_selection:
+          description: >-
+            Reserved only. JSON type, value shape, and behavior are
+            intentionally unspecified in this contract-only revision.
     AcquireRequest:
       type: object
       required: [artist]

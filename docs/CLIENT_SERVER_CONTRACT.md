@@ -28,7 +28,7 @@ The current protocol audit is pinned to OpenSubsonic **1.16.1**:
 - Route-table guard:
   [`backend/cmd/server/opensubsonic_coverage_test.go`](../backend/cmd/server/opensubsonic_coverage_test.go)
 - Management API baseline schema:
-  [`docs/api/client-contract.yaml`](api/client-contract.yaml), version `1.0.0`
+  [`docs/api/client-contract.yaml`](api/client-contract.yaml), version `1.1.0`
 
 The matrix is generated from the pinned specification and cross-checked against
 the registered route table. This document explains how to consume the current
@@ -100,6 +100,13 @@ JSON shapes are currently stable and tested. Additional management resources
 must be added there before being treated as part of the versioned client
 contract; existing HTML/HTMX, CLI and MCP consumers remain supported while the
 catalogue expands.
+
+The management OpenAPI version is independent of the pinned OpenSubsonic
+listening specification. Version `1.1.0` also names `mode`, `policy_snapshot`
+and `candidate_selection` in the unreferenced
+`ContractOnlyFutureDecisionFields` schema. Their JSON types, value shapes and
+semantics remain unspecified, and no operation accepts them; this is not a
+runtime implementation or a declaration of heart-mode support.
 
 Management list endpoints use bounded offset pagination when they expose
 `page` and `limit`: page numbers start at 1, the default page size is 50, the
@@ -186,10 +193,12 @@ HTMX partials and `/api/*` groups require a valid `session_id` cookie. Roles are
 checked at the handler/service boundary; `admin` grants administrative actions,
 while ordinary users remain owner-scoped.
 
-`POST /api/auth/register` creates an account and does not issue a session.
-The client then uses `POST /api/auth/login` to establish a server-side
-session and issue the HttpOnly, SameSite=Strict `session_id` cookie (login is
-also allowed to return the browser redirect form). `GET /api/auth/me` is the
+`POST /api/auth/register` returns HTTP `201` for both new and already-registered
+email addresses and does not issue a session; the response does not confirm
+whether an account was created. The client then uses
+`POST /api/auth/login` to establish a server-side session and issue the
+HttpOnly, SameSite=Strict `session_id` cookie (login is also allowed to return
+the browser redirect form). `GET /api/auth/me` is the
 management identity probe: with a live session it returns `id`, `email`, `role`
 and `expires_at`, and never returns a password hash, raw session id, or device
 token. Missing, expired, revoked, or disabled sessions return the standard
