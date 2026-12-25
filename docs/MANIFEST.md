@@ -15,6 +15,8 @@ Purpose: This file lists documentation in the Djinn NETRUNNER repository and exp
 - docs/UIIMPLEMENTATION.md — HTMX patterns, console streaming, attach modes, minimal JS contract.
 - docs/NETRUNNERLITE.md — the audited capability boundary of the reduced NetrunnerLite edition: per-feature verdicts, the limits it does not promise, and the gaps that are not edition differences.
 - docs/CLIENT_SERVER_CONTRACT.md — the client-facing contract separating standard Subsonic/OpenSubsonic listening from NETRUNNER management APIs, including authentication, supported journeys, compatibility boundaries and evidence rules.
+- docs/CLIENT_READINESS_ACCEPTANCE.md — Wave 0 / NR17 endpoint-family evidence plan and the owner-approved client candidate scope; planning only, not compatibility results.
+- docs/DJI-690_STARTSCAN_EVIDENCE.md — isolated `/rest/startScan` acceptance evidence package; keeps the standard protocol endpoint separate from NR14's management scan API.
 - docs/api/client-contract.yaml — versioned OpenAPI contract for stable JSON management operations and explicitly contract-only future field names.
 - docs/OPENSUBSONIC_COVERAGE.md — generated Subsonic/OpenSubsonic endpoint matrix, the pinned spec revision, and which gaps belong to which ticket.
 - docs/SECRET_SCAN_FINDINGS.md — a triaged full-history secret scan: what the 15 findings are, why 14 of them are not leaks, and whether to add a CI gate.
@@ -38,6 +40,7 @@ Purpose: This file lists documentation in the Djinn NETRUNNER repository and exp
 - Modify UI: docs/UIIMPLEMENTATION.md
 - Change the Subsonic/OpenSubsonic surface: docs/OPENSUBSONIC_COVERAGE.md (regenerate it with `py scripts/opensubsonic_coverage.py <openapi.json> docs/OPENSUBSONIC_COVERAGE.md`, never hand-edit)
 - Change the client/server boundary or a client-visible listening contract: docs/CLIENT_SERVER_CONTRACT.md, then docs/OPENSUBSONIC_COVERAGE.md and docs/ARCHITECTURE.md as applicable
+- Prepare or audit NR17 client-readiness evidence: docs/CLIENT_READINESS_ACCEPTANCE.md; for `/rest/startScan`, also read docs/DJI-690_STARTSCAN_EVIDENCE.md. These are plans until their listed evidence is directly recorded.
 - Investigate a secret-scan finding, or gate CI on one: docs/SECRET_SCAN_FINDINGS.md
 - Add or rotate a credential, or wire secrets into a new target: docs/SECRETS_MANIFEST.md, then docs/DEPLOYMENT.md
 - Add features/job types: AGENTS.md, docs/ARCHITECTURE.md
