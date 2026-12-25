@@ -193,8 +193,11 @@ mise run e2e          # Playwright E2E; needs Node.js/npm and curl on PATH
 Two local-run caveats:
 
 - The integration stack publishes PostgreSQL, slskd, app, and Navidrome ports
-  on loopback only, with test credentials. The script leaves the stack running
-  afterwards; tear it down when done
+  on loopback, with test credentials. On Docker Engine versions before
+  28.0.0, hosts on the same L2 network may still reach localhost-published
+  ports; use Docker Engine 28.0.0 or newer, or run older versions only on a
+  trusted network. The script leaves the stack running afterwards; tear it down
+  when done
   (`docker compose -f docker-compose.integration.yml -p netrunner-integration down`).
 - Local E2E reuses an already-running stack on port 8080
   (`reuseExistingServer` outside CI) instead of rebuilding. After changing
