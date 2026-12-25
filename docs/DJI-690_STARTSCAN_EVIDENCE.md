@@ -16,7 +16,7 @@ The [official OpenSubsonic `startScan` documentation](https://opensubsonic.netli
 
 At master `f9935b0d66db22f8ea264fa2d5fc86020254504a`, [`SubsonicHandler.StartScan`](https://github.com/pvnkmnk/djinn-netrunner/blob/f9935b0d66db22f8ea264fa2d5fc86020254504a/backend/internal/api/subsonic.go#L1634-L1639) delegates to `GetScanStatus` and its comment says a real implementation would trigger a scan job. [`TestSubsonic_StartScan`](https://github.com/pvnkmnk/djinn-netrunner/blob/f9935b0d66db22f8ea264fa2d5fc86020254504a/backend/internal/api/subsonic_test.go#L714-L733) checks HTTP 200, `status="ok"`, and `scanning="false"`. This confirms the test currently accepts idle success; it does not prove enqueue behavior or a real scan. The package did not run that test or a client journey.
 
-The generated [coverage matrix](OPENSUBSONIC_COVERAGE.md) labels `startScan` as `impl`; that route/test inventory is not behavior or conformance proof. The matrix is generated and must not be hand-edited. Reconcile its status only through the project's pinned-artifact generation process and the appropriate issue gates.
+The generated [coverage matrix](OPENSUBSONIC_COVERAGE.md) labels `startScan` as `impl`; that route/test inventory is not behavior or conformance proof. The matrix is generated and must not be hand-edited. Reconcile its status only through the project's pinned-artifact generation process and the appropriate issue gates. Neither that inventory marker nor route registration makes `/rest/startScan` a supported behavior or client journey; this package claims no journey.
 
 ## Required evidence bundle
 
@@ -30,6 +30,7 @@ The generated [coverage matrix](OPENSUBSONIC_COVERAGE.md) labels `startScan` as 
 
 - **Idle to queued/running:** with valid authorization and an available fixture library, prove the established safe enqueue path was called and the associated job/state changed. Assert `scanStatus` against observed state—not merely HTTP success.
 - **Already running:** define safe repeat-request behavior and return an honest current status without misleading or duplicate work.
+- **Concurrent idle requests:** synchronize at least two authorized requests for the same fixture library at idle and exercise the enqueue race. Record the approved concurrency behavior and assert that job count/state and each response match it. If the approved behavior requires coalescing, prove duplicate requests do not create multiple scan jobs at the enqueue boundary; do not assume a specific locking mechanism or create a parallel scan path.
 - **Unavailable:** prove a scan that cannot start returns an honest protocol error/status; it must not return idle-success that implies work began.
 - **Authentication and ownership:** derive expected policy from the pinned protocol contract and server ownership model, then test allowed and denied cases as applicable, including the standard protocol error envelope.
 - **Encoding and method semantics:** cover applicable XML/JSON response forms and GET/POST behavior from the pinned artifact; assert the `subsonic-response` envelope and `scanStatus` shape.

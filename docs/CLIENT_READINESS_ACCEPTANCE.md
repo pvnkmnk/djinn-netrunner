@@ -17,7 +17,7 @@ A generated coverage row, route, unit test, or successful HTTP response does not
 
 Use the owner-approved OpenSubsonic 1.16.1 artifact pin, raw-byte SHA-256 `fe32e867ac61b0c3d3223dfbdf8d8319070b4cdabd08d964fec7882ccdac9463`. Do not substitute a live schema whose bytes do not match this pin, hand-edit the generated endpoint inventory, or claim a byte-for-byte comparison unless the exact pinned bytes are available and hashed. The current generated [coverage matrix](OPENSUBSONIC_COVERAGE.md) is an inventory input, not behavioral or client-compatibility evidence.
 
-The 18-entry candidate set below is the approved test scope, not a ranking or a statement that these clients support every feature. Proposed versions are targets to verify, not installed or tested versions. Actual client/server versions, auth modes, extension support, feature support, and journeys remain unknown until directly recorded. Do not add candidates or infer a client's auth mode from server support. Navidrome `0.66.0` is a proposed **server** target only; it is not a client-version or compatibility result.
+The approved 18-row test scope below consists of 17 third-party client candidates plus a separately reported Navidrome built-in server-UI comparison. It is not a ranking or a statement that every client supports every feature. Proposed versions are targets to verify, not installed or tested versions. Actual client/server versions, auth modes, extension support, feature support, and journeys remain unknown until directly recorded. Do not add candidates or infer a client's auth mode from server support. Navidrome `0.66.0` is a proposed **server** target only; it is not a client-version or compatibility result.
 
 ## Evidence record required for every claimed row
 
@@ -25,7 +25,7 @@ Record the exact server commit and observed server version; client product, plat
 
 A row without a named-client journey remains a client-evidence gap even if protocol tests pass. A client that does not expose the feature should be recorded as “not supported” or “not evidenced,” with its source and date—not as a pass. Use isolated fixtures and bounded waits; do not mutate shared E2E state.
 
-## Approved client candidates — scope only
+## Approved test-scope entries — client candidates and separate server UI comparison
 
 Product links below establish identity/platform reference only. They do not establish NetRunner compatibility or feature support. “Not specified” means no proposed version target was supplied.
 
@@ -46,11 +46,11 @@ Product links below establish identity/platform reference only. They do not esta
 | Desktop | [Tauon](https://github.com/Taiko2k/Tauon/) ([Subsonic manual](https://tauonmusicbox.rocks/manual/subsonic/)) | Not specified |
 | Desktop | [Psysonic](https://github.com/Psysonic/psysonic) | Not specified |
 | Desktop (macOS) | [Submariner](https://github.com/SubmarinerApp/Submariner) ([project site](https://submarinerapp.com/)) | Not specified |
-| Web | [Navidrome built-in UI](https://www.navidrome.org/docs/overview/) — a separately labeled server-hosted UI journey | Server target `0.66.0` only; actual version unobserved |
+| Web (server/UI comparison) | [Navidrome built-in UI](https://www.navidrome.org/docs/overview/) — a separately reported server-hosted UI comparison, not a third-party client candidate | Server target `0.66.0` only; actual version unobserved |
 | Web | [Feishin web](https://feishin.vercel.app/) ([upstream](https://github.com/jeffvli/feishin/)) | Not specified |
 | Web | [Airsonic Refix](https://github.com/tamland/airsonic-refix/) | Not specified |
 
-The approved split is exactly 5 Android, 5 iOS/iPadOS, 5 desktop, and 3 web entries. No comparative tests support ranking them. At test time, record the actual product/version/platform, auth configuration, extensions and relevant feature support, journey, observed outcome, and artifact. The matrix itself says nothing about which client supports downloads, transcoding, podcasts, jukebox, or scan.
+The approved 18-row inventory is exactly 5 Android, 5 iOS/iPadOS, 5 desktop, and 3 web-surface entries: 17 third-party client candidates plus the separate Navidrome UI comparison. Do not count that comparison as a client interoperability journey. No comparative tests support ranking them. At test time, record the actual product/version/platform, auth configuration, extensions and relevant feature support, journey, observed outcome, and artifact. The matrix itself says nothing about which client supports downloads, transcoding, podcasts, jukebox, or scan.
 
 ## Endpoint-family evidence gates
 
@@ -70,7 +70,7 @@ Issue states and relations were checked in Linear on 2026-12-25. Refresh them be
 
 ## Current DJI-690 source finding
 
-At the recorded master commit, [`StartScan`](https://github.com/pvnkmnk/djinn-netrunner/blob/f9935b0d66db22f8ea264fa2d5fc86020254504a/backend/internal/api/subsonic.go#L1634-L1639) delegates to `GetScanStatus`; its comment says the handler does not yet trigger a job. [`TestSubsonic_StartScan`](https://github.com/pvnkmnk/djinn-netrunner/blob/f9935b0d66db22f8ea264fa2d5fc86020254504a/backend/internal/api/subsonic_test.go#L714-L733) asserts HTTP 200, `status="ok"`, and `scanning="false"`. This is source/test evidence of the false-success gap, not a live-stack run, a queued scan, or an acceptance pass. The generated coverage row currently says `impl`; its route/test listing does not override the behavior evidence. Do not hand-edit the generated inventory to resolve that mismatch.
+At the recorded master commit, [`StartScan`](https://github.com/pvnkmnk/djinn-netrunner/blob/f9935b0d66db22f8ea264fa2d5fc86020254504a/backend/internal/api/subsonic.go#L1634-L1639) delegates to `GetScanStatus`; its comment says the handler does not yet trigger a job. [`TestSubsonic_StartScan`](https://github.com/pvnkmnk/djinn-netrunner/blob/f9935b0d66db22f8ea264fa2d5fc86020254504a/backend/internal/api/subsonic_test.go#L714-L733) asserts HTTP 200, `status="ok"`, and `scanning="false"`. This is source/test evidence of the false-success gap, not a live-stack run, a queued scan, or an acceptance pass. The generated coverage row currently says `impl`; its route/test listing does not override the behavior evidence. Neither that inventory marker nor route registration makes `/rest/startScan` a supported behavior or client journey in this plan. Do not hand-edit the generated inventory to resolve that mismatch.
 
 ## Acceptance boundary
 
