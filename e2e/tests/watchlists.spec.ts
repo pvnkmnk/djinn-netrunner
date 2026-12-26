@@ -396,14 +396,16 @@ test.describe('Watchlists Feature - DJI-426', () => {
 
     const card = page.locator(`#watchlist-${id}`);
     const toggle = card.locator('input[type="checkbox"]');
+    const toggleControl = card.locator('label.toggle');
     await expect(toggle).toBeChecked();
+    await expect(toggleControl).toBeVisible();
 
     const toggleResponse = page.waitForResponse(response =>
       response.request().method() === 'PATCH' &&
       response.url().includes(`/api/watchlists/${id}/toggle`) &&
       response.status() === 200
     );
-    await toggle.click();
+    await toggleControl.click();
     const response = await toggleResponse;
     expect(response.ok()).toBe(true);
 
