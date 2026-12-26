@@ -112,6 +112,48 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
+    // Concurrent artist removals each return a full-region snapshot. Keep
+    // confirmed removals from overlapping requests out of later stale snapshots.
+    const artistRemoveRequests = new WeakMap();
+    const successfullyRemovedArtistIDs = new Set();
+    let activeArtistRemoveRequests = 0;
+
+    document.body.addEventListener('htmx:beforeSend', function(evt) {
+        const detail = evt.detail || {};
+        const source = detail.elt;
+        const requestPath = source && source.getAttribute ? source.getAttribute('hx-delete') : null;
+        const match = requestPath && requestPath.match(/^\/api\/artists\/([0-9a-f-]+)$/i);
+        if (!detail.xhr || !match || !source || source.getAttribute('hx-target') !== '#artists-region') {
+            return;
+        }
+        artistRemoveRequests.set(detail.xhr, match[1]);
+        activeArtistRemoveRequests += 1;
+    });
+
+    document.body.addEventListener('htmx:beforeSwap', function(evt) {
+        const detail = evt.detail || {};
+        const artistID = detail.xhr && artistRemoveRequests.get(detail.xhr);
+        const target = detail.target;
+        if (!artistID || !target || target.id !== 'artists-region' || detail.shouldSwap === false) {
+            return;
+        }
+
+        const responseDoc = new DOMParser().parseFromString(detail.serverResponse || '', 'text/html');
+        const root = responseDoc.body.firstElementChild;
+        if (!root || !root.classList.contains('artists-region') || responseDoc.querySelectorAll('.artists-region').length !== 1) {
+            return;
+        }
+
+        successfullyRemovedArtistIDs.add(artistID);
+        successfullyRemovedArtistIDs.forEach(function(removedID) {
+            const removedCard = responseDoc.getElementById('artist-' + removedID);
+            if (removedCard) {
+                removedCard.remove();
+            }
+        });
+        detail.serverResponse = responseDoc.body.innerHTML;
+    });
+
     // A rejected save must be visible: htmx does not swap 4xx/5xx responses,
     // so without this a failed form submit looked like nothing happened.
     // Show the server's message where the user is looking - inside the modal.
@@ -209,7 +251,15 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     document.body.addEventListener('htmx:afterRequest', function (evt) {
-        clearRequestIndicator(evt.detail && evt.detail.elt);
+        const detail = evt.detail || {};
+        clearRequestIndicator(detail.elt);
+        const artistID = detail.xhr && artistRemoveRequests.get(detail.xhr);
+        if (!artistID) return;
+        artistRemoveRequests.delete(detail.xhr);
+        activeArtistRemoveRequests -= 1;
+        if (activeArtistRemoveRequests === 0) {
+            successfullyRemovedArtistIDs.clear();
+        }
     });
 
     // Listen for HTMX modal trigger headers
