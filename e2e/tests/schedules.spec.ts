@@ -545,6 +545,150 @@ test.describe('Schedules Feature (DJI-429)', () => {
       });
     });
 
+    test('24. DJI-664 - create, edit, disable, and delete a library scan schedule through the UI', async ({ adminPage: page }) => {
+      const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const libraryName = `DJI-664 Library ${suffix}`;
+      const libraryPath = `/app/music/dji-664-${suffix}`;
+      let libraryId: string | number | undefined;
+      let scheduleId: string | number | undefined;
+
+      try {
+        let csrfToken = await getCsrfToken(page);
+        const directoryResponse = await page.request.post('/api/test/create-dir', {
+          data: { path: libraryPath },
+          headers: { 'X-CSRF-Token': csrfToken },
+        });
+        expect(directoryResponse.ok()).toBeTruthy();
+
+        csrfToken = await getCsrfToken(page);
+        const libraryResponse = await page.request.post('/api/libraries', {
+          data: { name: libraryName, path: libraryPath },
+          headers: { 'X-CSRF-Token': csrfToken },
+        });
+        expect(libraryResponse.ok()).toBeTruthy();
+        const library = await libraryResponse.json();
+        libraryId = library.ID || library.id;
+        expect(libraryId).toBeTruthy();
+
+        await page.goto('/schedules');
+        await expect(page.locator('#schedules-region')).toHaveCount(1);
+        await page.locator('button:has-text("Add Schedule")').click();
+
+        const modal = page.locator('#modal-container .modal');
+        await expect(modal).toBeVisible();
+        await modal.locator('#job_type').selectOption('scan');
+        await modal.locator('#watchlist_id').selectOption('');
+        await modal.locator('#library_id').selectOption(String(libraryId));
+        await modal.locator('#cron_expr').fill('17 5 * * *');
+
+        const createResponsePromise = page.waitForResponse(response =>
+          response.request().method() === 'POST' &&
+          response.url().includes('/api/schedules') &&
+          response.status() === 200,
+        );
+        await modal.locator('button[type="submit"]').click();
+        const createResponse = await createResponsePromise;
+        const createBody = await createResponse.text();
+        expect(createBody.match(/class="schedules-region"/g)).toHaveLength(1);
+
+        const createdCard = page.locator('.schedules-region .schedule-card').filter({ hasText: libraryName });
+        await expect(createdCard).toHaveCount(1);
+        const createdCardID = await createdCard.getAttribute('id');
+        expect(createdCardID).toMatch(/^schedule-/);
+        scheduleId = createdCardID!.replace(/^schedule-/, '');
+        expect(scheduleId).toBeTruthy();
+
+        const card = page.locator(`#schedule-${scheduleId}`);
+        await expect(card).toBeVisible();
+        await expect(card.locator('.name')).toContainText('Library scan');
+        await expect(card.locator('.name')).toContainText(libraryName);
+        await expect(card.locator('.details')).toContainText('Cron: 17 5 * * *');
+        await expect(page.locator('#schedules-region')).toHaveCount(1);
+        await expect(page.locator('.schedules-region')).toHaveCount(1);
+        await expect(page.locator(`#schedule-${scheduleId}`)).toHaveCount(1);
+        await expect(page.locator('#modal-container .modal')).toHaveCount(0);
+
+        csrfToken = await getCsrfToken(page);
+        const schedulesResponse = await page.request.get('/api/schedules', {
+          headers: { 'X-CSRF-Token': csrfToken },
+        });
+        expect(schedulesResponse.ok()).toBeTruthy();
+        const schedules = await schedulesResponse.json();
+        const schedule = schedules.find((candidate: any) => String(candidate.ID || candidate.id) === String(scheduleId));
+        expect(schedule).toBeTruthy();
+        expect(schedule.JobType || schedule.job_type).toBe('scan');
+        expect(String(schedule.LibraryID || schedule.library_id)).toBe(String(libraryId));
+
+        await card.locator('button[aria-label^="Edit"]').click();
+        await expect(page.locator('#modal-container .modal')).toBeVisible();
+        await page.locator('#cron_expr').fill('23 6 * * *');
+        const updateResponsePromise = page.waitForResponse(response =>
+          response.request().method() === 'PATCH' &&
+          response.url().endsWith(`/api/schedules/${scheduleId}`) &&
+          response.status() === 200,
+        );
+        await page.locator('#modal-container button[type="submit"]').click();
+        await updateResponsePromise;
+        await expect(card.locator('.details')).toContainText('Cron: 23 6 * * *');
+        await expect(page.locator('#modal-container .modal')).toHaveCount(0);
+        await expect(page.locator('#schedules-region')).toHaveCount(1);
+        await expect(page.locator(`#schedule-${scheduleId}`)).toHaveCount(1);
+
+        const toggleResponsePromise = page.waitForResponse(response =>
+          response.request().method() === 'PATCH' &&
+          response.url().endsWith(`/api/schedules/${scheduleId}/toggle`) &&
+          response.status() === 200,
+        );
+        await card.locator('button[aria-label^="Disable"]').click();
+        await toggleResponsePromise;
+        await expect(card.locator('.badge-disabled')).toBeVisible();
+        await expect(card.locator('button[aria-label^="Enable"]')).toBeVisible();
+        await expect(page.locator('#schedules-region')).toHaveCount(1);
+        await expect(page.locator(`#schedule-${scheduleId}`)).toHaveCount(1);
+
+        page.once('dialog', dialog => dialog.accept());
+        const deleteResponsePromise = page.waitForResponse(response =>
+          response.request().method() === 'DELETE' &&
+          response.url().endsWith(`/api/schedules/${scheduleId}`) &&
+          [200, 204].includes(response.status()),
+        );
+        await card.locator('button[aria-label^="Delete"]').click();
+        await deleteResponsePromise;
+        await expect(page.locator(`#schedule-${scheduleId}`)).toHaveCount(0);
+        await expect(page.locator('#schedules-region')).toHaveCount(1);
+        await expect(page.locator('.schedules-region')).toHaveCount(1);
+      } finally {
+        if (libraryId) {
+          let csrfToken = await getCsrfToken(page);
+          if (scheduleId) {
+            await page.request.delete(`/api/schedules/${scheduleId}`, {
+              headers: { 'X-CSRF-Token': csrfToken },
+            });
+          }
+          const schedulesResponse = await page.request.get('/api/schedules', {
+            headers: { 'X-CSRF-Token': csrfToken },
+          });
+          if (schedulesResponse.ok()) {
+            const schedules = await schedulesResponse.json();
+            for (const schedule of schedules) {
+              const candidateId = schedule.ID || schedule.id;
+              const candidateLibraryId = schedule.LibraryID || schedule.library_id;
+              if (String(candidateId) === String(scheduleId) || String(candidateLibraryId) === String(libraryId)) {
+                csrfToken = await getCsrfToken(page);
+                await page.request.delete(`/api/schedules/${candidateId}`, {
+                  headers: { 'X-CSRF-Token': csrfToken },
+                });
+              }
+            }
+          }
+          csrfToken = await getCsrfToken(page);
+          await page.request.delete(`/api/libraries/${libraryId}`, {
+            headers: { 'X-CSRF-Token': csrfToken },
+          });
+        }
+      }
+    });
+
     test('23. A scan schedule that names a watchlist is refused', async ({ adminPage: page }) => {
       const watchlistId = await createWatchlistViaAPI(page, `Scan Refusal ${Date.now()}`);
       const csrfToken = await getCsrfToken(page);

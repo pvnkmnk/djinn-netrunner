@@ -383,6 +383,35 @@ test.describe('Watchlists Feature - DJI-426', () => {
     await expect(toggle).not.toBeChecked();
   });
 
+  test('12b. Toggle rendered watchlist card - PATCH updates the rendered enabled state', async ({ authenticatedPage: page }) => {
+    const { id } = await createWatchlistViaAPI(page, {
+      name: 'Rendered Toggle Test',
+      source_type: 'rss_feed',
+      source_uri: 'https://example.com/rendered-toggle.xml',
+      enabled: true
+    });
+
+    await page.goto('/watchlists');
+    await waitForHtmx(page);
+
+    const card = page.locator(`#watchlist-${id}`);
+    const toggle = card.locator('input[type="checkbox"]');
+    await expect(toggle).toBeChecked();
+
+    const toggleResponse = page.waitForResponse(response =>
+      response.request().method() === 'PATCH' &&
+      response.url().includes(`/api/watchlists/${id}/toggle`) &&
+      response.status() === 200
+    );
+    await toggle.click();
+    const response = await toggleResponse;
+    expect(response.ok()).toBe(true);
+
+    await expect(page.locator(`#watchlist-${id} input[type="checkbox"]`)).not.toBeChecked();
+    await expect(page.locator('.watchlists-region')).toHaveCount(1);
+    await expect(page.locator('#watchlists-list')).toHaveCount(1);
+  });
+
   // ========== Sync Tests ==========
 
   test('13. Sync button exists on watchlist card', async ({ authenticatedPage: page }) => {
@@ -400,8 +429,9 @@ test.describe('Watchlists Feature - DJI-426', () => {
   });
 
   test('14. Sync button triggers sync action', async ({ authenticatedPage: page }) => {
+    const name = 'Sync Action Test';
     const { id } = await createWatchlistViaAPI(page, {
-      name: 'Sync Action Test',
+      name,
       source_type: 'rss_feed',
       source_uri: 'https://example.com/feed.xml'
     });
@@ -411,10 +441,21 @@ test.describe('Watchlists Feature - DJI-426', () => {
 
     // Click sync button
     const syncButton = page.locator(`#watchlist-${id} button:has-text("Sync")`);
+    const notice = page.locator('#notice');
+    const syncResponse = page.waitForResponse(response =>
+      response.request().method() === 'POST' &&
+      response.url().includes(`/api/watchlists/${id}/sync`) &&
+      response.status() === 200
+    );
     await syncButton.click();
-    await waitForHtmx(page, 500);
+    const response = await syncResponse;
+    expect(response.ok()).toBe(true);
+    const responseBody = await response.text();
+    const expectedMessage = `Sync triggered for watchlist ${name}`;
+    expect(responseBody).toContain(expectedMessage);
+    await expect(notice).toContainText(expectedMessage);
 
-    // Button should still be present (no error)
+    // The rendered notice is the proof that the clicked watchlist's sync answered.
     await expect(syncButton).toBeVisible();
   });
 
@@ -501,6 +542,42 @@ test.describe('Watchlists Feature - DJI-426', () => {
     const card = page.locator(`#watchlist-${id}`);
     await expect(card.locator('.name')).toHaveText('Updated Name');
     await expect(card.locator('.source')).toContainText('https://updated.com/feed');
+  });
+
+  test('16b. Submit rendered edit form - PATCH updates card and closes modal', async ({ authenticatedPage: page }) => {
+    const { id } = await createWatchlistViaAPI(page, {
+      name: 'Rendered Edit Original',
+      source_type: 'rss_feed',
+      source_uri: 'https://example.com/rendered-edit-original.xml'
+    });
+
+    await page.goto('/watchlists');
+    await waitForHtmx(page);
+
+    const card = page.locator(`#watchlist-${id}`);
+    await card.locator('button:has-text("Edit")').click();
+    await expect(page.locator('#modal-container .modal')).toBeVisible();
+
+    const updatedName = 'Rendered Edit Updated';
+    const updatedSourceURI = 'https://example.com/rendered-edit-updated.xml';
+    await page.locator('#modal-container input[name="name"]').fill(updatedName);
+    await page.locator('#modal-container input[name="source_uri"]').fill(updatedSourceURI);
+
+    const updateResponse = page.waitForResponse(response =>
+      response.request().method() === 'PATCH' &&
+      response.url().includes(`/api/watchlists/${id}`) &&
+      response.status() === 200
+    );
+    await page.locator('#modal-container button[type="submit"]').click();
+    const response = await updateResponse;
+    expect(response.ok()).toBe(true);
+
+    const updatedCard = page.locator(`#watchlist-${id}`);
+    await expect(updatedCard.locator('.name')).toHaveText(updatedName);
+    await expect(updatedCard.locator('.source')).toContainText(updatedSourceURI);
+    await expect(page.locator('#modal-container .modal')).toHaveCount(0);
+    await expect(page.locator('.watchlists-region')).toHaveCount(1);
+    await expect(page.locator('#watchlists-list')).toHaveCount(1);
   });
 
   // ========== Delete Tests ==========

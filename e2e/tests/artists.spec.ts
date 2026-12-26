@@ -10,17 +10,42 @@ import { test } from '../fixtures/auth.fixture';
  * lookup. Everything else here is local to the app.
  */
 test.describe('Artists Feature (DJI-428)', () => {
+  const createdArtistIDs: string[] = [];
+
   async function getCsrfToken(page: any): Promise<string> {
     const cookies = await page.context().cookies();
     return cookies.find((c: any) => c.name === 'csrf_')?.value || '';
   }
 
+  async function createArtistViaAPI(page: any, name: string): Promise<string> {
+    const response = await page.request.post('/api/artists', {
+      data: { name },
+      headers: { 'X-CSRF-Token': await getCsrfToken(page) }
+    });
+    expect(response.status(), 'the e2e MusicBrainz stand-in must resolve the test artist').toBe(201);
+    const artist = await response.json();
+    createdArtistIDs.push(artist.ID);
+    return artist.ID;
+  }
+
+  test.afterEach(async ({ authenticatedPage: page }) => {
+    const csrfToken = await getCsrfToken(page);
+    while (createdArtistIDs.length) {
+      const id = createdArtistIDs.pop()!;
+      const response = await page.request.delete(`/api/artists/${id}`, {
+        headers: { 'X-CSRF-Token': csrfToken }
+      });
+      expect([200, 404]).toContain(response.status());
+    }
+  });
+
   async function listArtists(page: any) {
     return page.request.get('/api/artists');
   }
 
-  // The e2e database is dropped and recreated per run (e2e/setup-test-db.sh), so
-  // the artists list starts empty and nothing here needs a cleanup pass.
+  // The e2e database is dropped and recreated per run (e2e/setup-test-db.sh).
+  // Mutation journeys still clean up any rows they create so they also work in a
+  // local stack whose database is reused between runs.
   test('1. Page loads - /artists shows the page header and the HTMX region', async ({ authenticatedPage: page }) => {
     await page.goto('/artists');
 
@@ -144,5 +169,37 @@ test.describe('Artists Feature (DJI-428)', () => {
 
     expect(response.status()).toBe(401);
     await context.close();
+  });
+
+  test('12. Re-point preserves form identity and Remove replaces the page region', async ({ authenticatedPage: page }) => {
+    const id = await createArtistViaAPI(page, 'Death');
+    await page.goto('/artists');
+    const card = page.locator(`#artist-${id}`);
+    await expect(card).toBeVisible();
+
+    await card.locator('button[aria-label^="Re-point"]').click();
+    const form = page.locator('#modal-container form[hx-post="/api/artists/search"]');
+    await expect(form).toBeVisible();
+    await expect(form.locator('input[name="repoint_for"]')).toHaveValue(id);
+
+    await page.locator('#modal-container button:has-text("Cancel")').click();
+    await expect(page.locator('#modal-container')).not.toBeVisible();
+
+    const remove = card.locator('button[aria-label^="Remove"]');
+    await expect(remove).toHaveAttribute('hx-target', '#artists-region');
+    await expect(remove).toHaveAttribute('hx-swap', 'innerHTML');
+    page.once('dialog', dialog => dialog.accept());
+    const deleteResponse = page.waitForResponse(response =>
+      response.request().method() === 'DELETE' &&
+      response.url().endsWith(`/api/artists/${id}`)
+    );
+    await remove.click();
+    const response = await deleteResponse;
+    expect(response.status()).toBe(200);
+    const body = await response.text();
+    expect(body.match(/class="artists-region"/g)).toHaveLength(1);
+    await expect(page.locator(`#artist-${id}`)).toHaveCount(0);
+    await expect(page.locator('#artists-region > .artists-region')).toHaveCount(1);
+    await expect(page.locator('#artists-region .artists-region .artists-region')).toHaveCount(0);
   });
 });
