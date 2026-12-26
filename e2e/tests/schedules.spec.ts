@@ -589,7 +589,16 @@ test.describe('Schedules Feature (DJI-429)', () => {
         await modal.locator('button[type="submit"]').click();
         const createResponse = await createResponsePromise;
         const createBody = await createResponse.text();
-        expect(createBody.match(/class="schedules-region"/g)).toHaveLength(1);
+        const createShape = await page.evaluate(markup => {
+          const doc = new DOMParser().parseFromString(markup, 'text/html');
+          const root = doc.body.firstElementChild;
+          return {
+            rootIsSchedulesRegion: root?.classList.contains('schedules-region') ?? false,
+            schedulesRegionCount: doc.querySelectorAll('.schedules-region').length,
+          };
+        }, createBody);
+        expect(createShape.rootIsSchedulesRegion).toBe(true);
+        expect(createShape.schedulesRegionCount).toBe(1);
 
         const createdCard = page.locator('.schedules-region .schedule-card').filter({ hasText: libraryName });
         await expect(createdCard).toHaveCount(1);

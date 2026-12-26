@@ -692,7 +692,7 @@ test.describe('Libraries Feature (DJI-425)', () => {
     await expect(page.locator('#libraries-list')).toHaveCount(1);
   });
 
-  test('29c. Enrich triggers job - click Enrich and verify rendered feedback', async ({ authenticatedPage: page }) => {
+  test('29c. Enrich triggers job - verify rendered feedback and exact persisted job', async ({ authenticatedPage: page }) => {
     const createResponse = await createLibrary(page, 'Rendered Enrich Library', '/tmp/rendered-enrich');
     expect(createResponse.status()).toBe(201);
     const library = await createResponse.json();
@@ -706,7 +706,22 @@ test.describe('Libraries Feature (DJI-425)', () => {
     await card.locator('button:has-text("Enrich")').click();
     await enrichResponse;
 
-    await expect(page.locator('#notice')).toHaveText(/^Enrich triggered for library Rendered Enrich Library \(job #\d+\)$/);
+    const notice = page.locator('#notice');
+    await expect(notice).toHaveText(/^Enrich triggered for library Rendered Enrich Library \(job #\d+\)$/);
+    const noticeText = (await notice.textContent()) ?? '';
+    const jobMatch = noticeText.match(/^Enrich triggered for library Rendered Enrich Library \(job #(\d+)\)$/);
+    expect(jobMatch, 'the rendered Enrich notice must identify the job it created').not.toBeNull();
+    const jobId = jobMatch![1];
+
+    const jobsResponse = await page.request.get('/api/jobs/');
+    expect(jobsResponse.ok()).toBeTruthy();
+    const jobs = await jobsResponse.json();
+    expect(Array.isArray(jobs)).toBe(true);
+    const job = jobs.find((candidate: any) => String(candidate.ID ?? candidate.id) === jobId);
+    expect(job, `the notice job #${jobId} must be persisted`).toBeTruthy();
+    expect(job.Type ?? job.type).toBe('enrich');
+    expect(job.ScopeType ?? job.scope_type).toBe('library');
+    expect(String(job.ScopeID ?? job.scope_id)).toBe(String(library.id));
   });
 
   test('30. Get library details via API', async ({ authenticatedPage: page }) => {

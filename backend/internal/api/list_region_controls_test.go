@@ -543,7 +543,7 @@ func assertControlResponseTarget(t *testing.T, ctl renderedHTMXControl, response
 		pairs["#modal-container"] = []string{"innerHTML"}
 	case classHas(class, "schedule-card") && id != "":
 		pairs["#"+id] = []string{"outerHTML"}
-	case strings.HasPrefix(strings.TrimSpace(response), "<p class=\"text-secondary\">"):
+	case root.Data == "p" && classHas(class, "text-secondary"):
 		pairs["#job-logs-container"] = []string{"innerHTML"}
 	case classHas(class, "artists-region"):
 		pairs["#artists-region"] = []string{"innerHTML"}
@@ -788,12 +788,34 @@ func testArtistRegionControls(t *testing.T) {
 	var remaining int64
 	require.NoError(t, db.Model(&database.MonitoredArtist{}).Where("id = ?", artist.ID).Count(&remaining).Error)
 	assert.Zero(t, remaining, "Remove must delete the artist named by its URL")
-	assert.Contains(t, body, `class="artists-region"`)
-	assert.Equal(t, 1, strings.Count(body, `class="artists-region"`),
-		"the handler returns one region, which must replace the page-level region rather than nest inside a card")
-	assert.NotContains(t, body, `id="artist-`+artist.ID.String()+`"`,
-		"the replacement region must not render the artist it removed")
-	assert.Contains(t, body, "No artists being monitored")
+	responseRegion := responseRoot(t, body)
+	assert.True(t, classHas(htmlAttr(responseRegion, "class"), "artists-region"),
+		"the response root must be the complete region targeted by Remove")
+	regionCount := 0
+	removedArtistCount := 0
+	var responseText strings.Builder
+	var walkResponse func(*html.Node)
+	walkResponse = func(node *html.Node) {
+		if node.Type == html.ElementNode {
+			if classHas(htmlAttr(node, "class"), "artists-region") {
+				regionCount++
+			}
+			if htmlAttr(node, "id") == "artist-"+artist.ID.String() {
+				removedArtistCount++
+			}
+		}
+		if node.Type == html.TextNode {
+			responseText.WriteString(node.Data)
+			responseText.WriteByte(' ')
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walkResponse(child)
+		}
+	}
+	walkResponse(responseRegion)
+	assert.Equal(t, 1, regionCount, "the replacement response must contain one complete artists region")
+	assert.Zero(t, removedArtistCount, "the replacement region must not render the artist it removed")
+	assert.Contains(t, responseText.String(), "No artists being monitored")
 }
 
 func testLibraryRegionControls(t *testing.T) {
