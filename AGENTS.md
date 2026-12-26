@@ -80,7 +80,8 @@ scope, owner inherited. Repins: digest everywhere, byte-verify.
 Schema `Migrate`+AutoMigrate; **`ops/db/init/` docs not live** — prove
 on real DB. MCP writes may partial-row. **OpenSubsonic traps:**
 spec re-pin pending; registration returns 201 with no session;
-freeze OpenSubsonic 1.16.1 + Navidrome 0.64.2 as reference pair.
+OpenSubsonic 1.16.1 is the protocol pin; Navidrome 0.66.0 is the
+proposed server benchmark target only, not tested evidence.
 
 ## Database drivers
 
