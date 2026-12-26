@@ -10,17 +10,42 @@ import { test } from '../fixtures/auth.fixture';
  * lookup. Everything else here is local to the app.
  */
 test.describe('Artists Feature (DJI-428)', () => {
+  const createdArtistIDs: string[] = [];
+
   async function getCsrfToken(page: any): Promise<string> {
     const cookies = await page.context().cookies();
     return cookies.find((c: any) => c.name === 'csrf_')?.value || '';
   }
 
+  async function createArtistViaAPI(page: any, name: string): Promise<string> {
+    const response = await page.request.post('/api/artists', {
+      data: { name },
+      headers: { 'X-CSRF-Token': await getCsrfToken(page) }
+    });
+    expect(response.status(), 'the e2e MusicBrainz stand-in must resolve the test artist').toBe(201);
+    const artist = await response.json();
+    createdArtistIDs.push(artist.ID);
+    return artist.ID;
+  }
+
+  test.afterEach(async ({ authenticatedPage: page }) => {
+    const csrfToken = await getCsrfToken(page);
+    while (createdArtistIDs.length) {
+      const id = createdArtistIDs.pop()!;
+      const response = await page.request.delete(`/api/artists/${id}`, {
+        headers: { 'X-CSRF-Token': csrfToken }
+      });
+      expect([200, 404]).toContain(response.status());
+    }
+  });
+
   async function listArtists(page: any) {
     return page.request.get('/api/artists');
   }
 
-  // The e2e database is dropped and recreated per run (e2e/setup-test-db.sh), so
-  // the artists list starts empty and nothing here needs a cleanup pass.
+  // The e2e database is dropped and recreated per run (e2e/setup-test-db.sh).
+  // Mutation journeys still clean up any rows they create so they also work in a
+  // local stack whose database is reused between runs.
   test('1. Page loads - /artists shows the page header and the HTMX region', async ({ authenticatedPage: page }) => {
     await page.goto('/artists');
 
@@ -144,5 +169,99 @@ test.describe('Artists Feature (DJI-428)', () => {
 
     expect(response.status()).toBe(401);
     await context.close();
+  });
+
+  test('12. Re-point mutates the artist and Remove replaces the page region', async ({ authenticatedPage: page }) => {
+    const id = await createArtistViaAPI(page, 'Death');
+    await page.goto('/artists');
+    const card = page.locator(`#artist-${id}`);
+    await expect(card).toBeVisible();
+
+    await card.locator('button[aria-label^="Re-point"]').click();
+    const form = page.locator('#modal-container form[hx-post="/api/artists/search"]');
+    await expect(form).toBeVisible();
+    await expect(form.locator('input[name="repoint_for"]')).toHaveValue(id);
+
+    const oldMbidLabel = (await card.locator('.details span').first().textContent()) ?? '';
+    const oldMbid = oldMbidLabel.replace(/^MBID:\s*/, '').trim();
+    expect(oldMbid).not.toBe('');
+
+    const searchResponsePromise = page.waitForResponse(response =>
+      response.request().method() === 'POST' && response.url().endsWith('/api/artists/search')
+    );
+    await form.locator('input[name="name"]').fill('Napalm Death');
+    await form.locator('button[type="submit"]').click();
+    const searchResponse = await searchResponsePromise;
+    expect(searchResponse.status()).toBe(200);
+
+    const candidateRow = page.locator('#modal-container [role="listitem"]').filter({
+      has: page.locator('.candidate-row .name', { hasText: /^Napalm Death$/ })
+    });
+    await expect(candidateRow).toHaveCount(1);
+    const newMbid = await candidateRow.locator('input[name="musicbrainz_id"]').inputValue();
+    expect(newMbid).not.toBe(oldMbid);
+
+    const repointResponsePromise = page.waitForResponse(response =>
+      response.request().method() === 'PATCH' && response.url().endsWith(`/api/artists/${id}/repoint`)
+    );
+    await candidateRow.locator('.candidate-row').click();
+    const repointResponse = await repointResponsePromise;
+    expect(repointResponse.status()).toBe(200);
+    const repointMarkup = await repointResponse.text();
+    const repointShape = await page.evaluate(({ markup, artistID }) => {
+      const doc = new DOMParser().parseFromString(markup, 'text/html');
+      const root = doc.body.firstElementChild;
+      const artistCard = doc.getElementById(`artist-${artistID}`);
+      return {
+        rootIsArtistsRegion: root?.classList.contains('artists-region') ?? false,
+        artistsRegionCount: doc.querySelectorAll('.artists-region').length,
+        name: artistCard?.querySelector('.name')?.textContent?.trim() ?? '',
+        mbid: artistCard?.querySelector('.details span')?.textContent?.trim() ?? ''
+      };
+    }, { markup: repointMarkup, artistID: id });
+    expect(repointShape).toEqual({
+      rootIsArtistsRegion: true,
+      artistsRegionCount: 1,
+      name: 'Napalm Death',
+      mbid: `MBID: ${newMbid}`
+    });
+
+    const updatedCard = page.locator(`#artist-${id}`);
+    await expect(page.locator('#modal-container')).not.toBeVisible();
+    await expect(updatedCard.locator('.name')).toHaveText('Napalm Death');
+    await expect(updatedCard.locator('.details span').first()).toHaveText(`MBID: ${newMbid}`);
+    await expect(updatedCard.locator('.details')).not.toContainText(oldMbid);
+
+    const remove = card.locator('button[aria-label^="Remove"]');
+    await expect(remove).toHaveAttribute('hx-target', '#artists-region');
+    await expect(remove).toHaveAttribute('hx-swap', 'innerHTML');
+    page.once('dialog', dialog => dialog.accept());
+    const deleteResponse = page.waitForResponse(response =>
+      response.request().method() === 'DELETE' &&
+      response.url().endsWith(`/api/artists/${id}`)
+    );
+    await remove.click();
+    const response = await deleteResponse;
+    expect(response.status()).toBe(200);
+    const removeMarkup = await response.text();
+    const removeShape = await page.evaluate(({ markup, artistID }) => {
+      const doc = new DOMParser().parseFromString(markup, 'text/html');
+      const root = doc.body.firstElementChild;
+      return {
+        rootIsArtistsRegion: root?.classList.contains('artists-region') ?? false,
+        artistsRegionCount: doc.querySelectorAll('.artists-region').length,
+        removedArtistCount: doc.querySelectorAll(`#artist-${artistID}`).length,
+        nestedRegionCount: doc.querySelectorAll('.artists-region .artists-region').length
+      };
+    }, { markup: removeMarkup, artistID: id });
+    expect(removeShape).toEqual({
+      rootIsArtistsRegion: true,
+      artistsRegionCount: 1,
+      removedArtistCount: 0,
+      nestedRegionCount: 0
+    });
+    await expect(page.locator(`#artist-${id}`)).toHaveCount(0);
+    await expect(page.locator('#artists-region > .artists-region')).toHaveCount(1);
+    await expect(page.locator('#artists-region .artists-region .artists-region')).toHaveCount(0);
   });
 });

@@ -434,19 +434,12 @@ test.describe('Libraries Feature (DJI-425)', () => {
     await expect(page.locator('.page-heading')).toHaveText('Jobs');
   });
 
-  test('22. Scan triggers job - click Scan, verify some response or job creation', async ({ authenticatedPage: page }) => {
+  test('22. Scan triggers job - click Scan, verify rendered feedback and scoped job', async ({ authenticatedPage: page }) => {
     // Create a library
     const createResponse = await createLibrary(page, 'Scan Trigger Library', '/tmp/scan-trigger');
     expect(createResponse.status()).toBe(201);
     const library = await createResponse.json();
 
-    // Trigger scan via API first to verify endpoint works
-    const scanResponse = await triggerScan(page, library.id);
-
-    // Scan should return 200 or 201 (job created) or 202 (accepted)
-    expect([200, 201, 202]).toContain(scanResponse.status());
-
-    // Also test via UI
     const partialResponse = page.waitForResponse(resp => resp.url().includes('/partials/libraries') && resp.status() === 200);
     await page.goto('/libraries');
     await partialResponse;
@@ -454,12 +447,19 @@ test.describe('Libraries Feature (DJI-425)', () => {
     // Find and click scan button
     const card = page.locator('.library-card:has-text("Scan Trigger Library")');
     const scanBtn = card.locator('button:has-text("Scan"), a:has-text("Scan")');
+    const scanResponse = page.waitForResponse(resp => resp.url().includes(`/api/libraries/${library.id}/scan`) && resp.request().method() === 'POST' && resp.status() === 200);
     await scanBtn.click();
-    await page.waitForTimeout(1000);
+    await scanResponse;
 
-    // UI should show some feedback (success message or job listed)
-    // Just verify page is still functional
-    await expect(page.locator('.page-heading')).toHaveText('Libraries');
+    await expect(page.locator('#notice')).toHaveText(/^Scan triggered for library Scan Trigger Library \(job #\d+\)$/);
+    const jobsResponse = await page.request.get('/api/jobs/');
+    expect(jobsResponse.ok()).toBeTruthy();
+    const jobs = await jobsResponse.json();
+    expect(jobs.some((job: any) =>
+      (job.Type ?? job.type) === 'scan' &&
+      (job.ScopeType ?? job.scope_type) === 'library' &&
+      String(job.ScopeID ?? job.scope_id) === String(library.id)
+    )).toBeTruthy();
   });
 
   test('23. Browse tracks (empty) - click Browse on a library, verify browse view loads (even if empty)', async ({ authenticatedPage: page }) => {
@@ -486,6 +486,27 @@ test.describe('Libraries Feature (DJI-425)', () => {
     // Verify browse view loads (check for browse container or track listing)
     const browseView = page.locator('.browse-region, #library-browse, .library-browse, .tracks-view');
     await expect(browseView.first()).toBeVisible();
+  });
+
+  test('23b. Browse Scan now - click Scan now and verify rendered feedback', async ({ authenticatedPage: page }) => {
+    const createResponse = await createLibrary(page, 'Nested Browse Scan Library', '/tmp/nested-browse-scan');
+    expect(createResponse.status()).toBe(201);
+    const library = await createResponse.json();
+
+    const partialResponse = page.waitForResponse(resp => resp.url().includes('/partials/libraries') && resp.status() === 200);
+    await page.goto('/libraries');
+    await partialResponse;
+
+    const card = page.locator('.library-card:has-text("Nested Browse Scan Library")');
+    const browseResponse = page.waitForResponse(resp => resp.url().includes(`/partials/libraries/${library.id}/browse`) && resp.status() === 200);
+    await card.locator('button:has-text("Browse")').click();
+    await browseResponse;
+
+    const scanResponse = page.waitForResponse(resp => resp.url().includes(`/api/libraries/${library.id}/scan`) && resp.request().method() === 'POST' && resp.status() === 200);
+    await page.locator('button:has-text("Scan now")').click();
+    await scanResponse;
+
+    await expect(page.locator('#browse-scan-status')).toHaveText(/^Scan triggered for library Nested Browse Scan Library \(job #\d+\)$/);
   });
 
   test('24. HTMX partial load - verify /partials/libraries loads correctly', async ({ authenticatedPage: page }) => {
@@ -607,10 +628,11 @@ test.describe('Libraries Feature (DJI-425)', () => {
 
     // Ensure directory exists in container before submitting form
     const csrfToken = await getCsrfToken(page);
-    await page.request.post('/api/test/create-dir', {
+    const directoryResponse = await page.request.post('/api/test/create-dir', {
       data: { path: '/tmp/modal-created' },
       headers: { 'X-CSRF-Token': csrfToken }
-    }).catch(() => {});
+    });
+    expect(directoryResponse.ok()).toBeTruthy();
 
     // Click Add Library button
     await page.locator('button:has-text("Add Library")').click();
@@ -622,15 +644,84 @@ test.describe('Libraries Feature (DJI-425)', () => {
 
     // Submit the form
     const submitBtn = page.locator('#modal-container button[type="submit"], #modal-container button:has-text("Create"), #modal-container button:has-text("Save")');
+    const createResponse = page.waitForResponse(resp => resp.url() === new URL('/api/libraries', page.url()).toString() && resp.request().method() === 'POST' && resp.status() === 200);
     await submitBtn.click();
-    await page.waitForTimeout(1000);
+    await createResponse;
 
-    // Verify library was created via API
-    const listResponse = await listLibraries(page);
-    expect(listResponse.ok()).toBeTruthy();
-    const libraries = await listResponse.json();
-    const found = libraries.find((l: any) => l.name === 'Modal Created Library');
-    expect(found).toBeDefined();
+    const card = page.locator('.library-card:has-text("Modal Created Library")');
+    await expect(card).toBeVisible();
+    await expect(card.locator('.name')).toHaveText('Modal Created Library');
+    await expect(card.locator('.path')).toHaveText('/tmp/modal-created');
+    await expect(page.locator('#modal-container')).not.toBeVisible();
+    await expect(page.locator('.libraries-region')).toHaveCount(1);
+    await expect(page.locator('#libraries-list')).toHaveCount(1);
+  });
+
+  test('29b. Edit library via rendered modal submission', async ({ authenticatedPage: page }) => {
+    const createResponse = await createLibrary(page, 'Rendered Edit Library', '/tmp/rendered-edit-original');
+    expect(createResponse.status()).toBe(201);
+    const library = await createResponse.json();
+
+    const csrfToken = await getCsrfToken(page);
+    const directoryResponse = await page.request.post('/api/test/create-dir', {
+      data: { path: '/tmp/rendered-edit-updated' },
+      headers: { 'X-CSRF-Token': csrfToken }
+    });
+    expect(directoryResponse.ok()).toBeTruthy();
+
+    const partialResponse = page.waitForResponse(resp => resp.url().includes('/partials/libraries') && resp.status() === 200);
+    await page.goto('/libraries');
+    await partialResponse;
+
+    const card = page.locator(`.library-card#library-${library.id}`);
+    const formResponse = page.waitForResponse(resp => resp.url().includes(`/api/libraries/form?id=${library.id}`) && resp.status() === 200);
+    await card.locator('button:has-text("Edit")').click();
+    await formResponse;
+
+    await page.locator('#modal-container input[name="name"]').fill('Rendered Edited Library');
+    await page.locator('#modal-container input[name="path"]').fill('/tmp/rendered-edit-updated');
+    const patchResponse = page.waitForResponse(resp => resp.url().includes(`/api/libraries/${library.id}`) && resp.request().method() === 'PATCH' && resp.status() === 200);
+    await page.locator('#modal-container button[type="submit"]').click();
+    await patchResponse;
+
+    const updatedCard = page.locator('.library-card:has-text("Rendered Edited Library")');
+    await expect(updatedCard).toBeVisible();
+    await expect(updatedCard.locator('.path')).toHaveText('/tmp/rendered-edit-updated');
+    await expect(page.locator('#modal-container')).not.toBeVisible();
+    await expect(page.locator('.libraries-region')).toHaveCount(1);
+    await expect(page.locator('#libraries-list')).toHaveCount(1);
+  });
+
+  test('29c. Enrich triggers job - verify rendered feedback and exact persisted job', async ({ authenticatedPage: page }) => {
+    const createResponse = await createLibrary(page, 'Rendered Enrich Library', '/tmp/rendered-enrich');
+    expect(createResponse.status()).toBe(201);
+    const library = await createResponse.json();
+
+    const partialResponse = page.waitForResponse(resp => resp.url().includes('/partials/libraries') && resp.status() === 200);
+    await page.goto('/libraries');
+    await partialResponse;
+
+    const card = page.locator(`.library-card#library-${library.id}`);
+    const enrichResponse = page.waitForResponse(resp => resp.url().includes(`/api/libraries/${library.id}/enrich`) && resp.request().method() === 'POST' && resp.status() === 200);
+    await card.locator('button:has-text("Enrich")').click();
+    await enrichResponse;
+
+    const notice = page.locator('#notice');
+    await expect(notice).toHaveText(/^Enrich triggered for library Rendered Enrich Library \(job #\d+\)$/);
+    const noticeText = (await notice.textContent()) ?? '';
+    const jobMatch = noticeText.match(/^Enrich triggered for library Rendered Enrich Library \(job #(\d+)\)$/);
+    expect(jobMatch, 'the rendered Enrich notice must identify the job it created').not.toBeNull();
+    const jobId = jobMatch![1];
+
+    const jobsResponse = await page.request.get('/api/jobs/');
+    expect(jobsResponse.ok()).toBeTruthy();
+    const jobs = await jobsResponse.json();
+    expect(Array.isArray(jobs)).toBe(true);
+    const job = jobs.find((candidate: any) => String(candidate.ID ?? candidate.id) === jobId);
+    expect(job, `the notice job #${jobId} must be persisted`).toBeTruthy();
+    expect(job.Type ?? job.type).toBe('enrich');
+    expect(job.ScopeType ?? job.scope_type).toBe('library');
+    expect(String(job.ScopeID ?? job.scope_id)).toBe(String(library.id));
   });
 
   test('30. Get library details via API', async ({ authenticatedPage: page }) => {

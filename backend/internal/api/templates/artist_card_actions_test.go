@@ -108,7 +108,7 @@ func TestArtistCard_EveryButtonRendersALabel(t *testing.T) {
 		{"Sync", "POST /api/artists/a1/sync", "#notice"},
 		{"Re-point", "GET /partials/artist-form", "#modal-container"},
 		{"Pause", "PATCH /api/artists/a1", "#artist-a1"},
-		{"Remove", "DELETE /api/artists/a1", "#artist-a1"},
+		{"Remove", "DELETE /api/artists/a1", "#artists-region"},
 	}
 
 	got := make([]string, 0, len(found))

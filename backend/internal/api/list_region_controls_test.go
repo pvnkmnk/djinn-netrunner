@@ -28,11 +28,12 @@ import (
 )
 
 // A partial owns controls; handlers own answers. This contract walks every
-// htmx-bearing element in the rendered Playlists, Jobs, Libraries and Schedules
+// htmx-bearing element in the rendered Artists, Playlists, Jobs, Libraries,
+// Schedules, and Watchlists
 // list regions, issues its declared request against the production handler, and
 // derives the required target/swap from the response that handler actually
-// returns. Values come from hx-vals or the selected controls hx-include names --
-// never from a request body the test invented.
+// returns. Values come from rendered hx-vals, form controls, or the selected
+// controls named by hx-include -- never from a request body the test invented.
 //
 // This is deliberately wider than four hand-maintained button tables. A new
 // action rendered in one of these regions is automatically issued; if its
@@ -40,9 +41,11 @@ import (
 // target unchecked. Post-request checks cover values applied to rows and jobs,
 // not just strings that appeared in a response.
 func TestListRegionControls_MatchTheirHandlersAndAppliedValues(t *testing.T) {
+	t.Run("artists", testArtistRegionControls)
 	t.Run("playlists", testPlaylistRegionControls)
 	t.Run("jobs", testJobsRegionControls)
 	t.Run("libraries", testLibraryRegionControls)
+	t.Run("library-browse-scan", testLibraryBrowseScanNow)
 	t.Run("schedules", testScheduleRegionControls)
 	t.Run("watchlists", testWatchlistRegionControls)
 }
@@ -124,6 +127,22 @@ func testWatchlistRegionControls(t *testing.T) {
 				editID := parsed.Query().Get("id")
 				assert.Equal(t, "watchlist-"+editID, ctl.cardID, "the edit query ID must belong to the card that rendered this control")
 				assert.Contains(t, body, `value="`+editID+`"`, "the edit form must carry the watchlist ID from the control query")
+				form := renderedFormMutation(t, body)
+				assert.Equal(t, "PATCH", form.method)
+				assert.Equal(t, "/api/watchlists/"+editID, form.path)
+				require.Contains(t, form.values, "name", "the form must serialize its rendered name field")
+				editedName := "Edited " + watchlist.Name
+				form.values["name"] = editedName
+				editBody, editURL := issueRenderedControl(t, app, form)
+				assertControlResponseTarget(t, form, editBody)
+				editRequest, err := url.Parse(editURL)
+				require.NoError(t, err)
+				assert.Equal(t, "/api/watchlists/"+editID, editRequest.Path)
+				var updated database.Watchlist
+				require.NoError(t, db.First(&updated, "id = ?", editID).Error)
+				assert.Equal(t, editedName, updated.Name, "the rendered form's edited name must reach the row named by its URL")
+				assert.Contains(t, editBody, editedName)
+				watchlist.Name = editedName
 			}
 		case ctl.method == "DELETE":
 			resourceID := strings.TrimPrefix(requestURL, "/api/watchlists/")
@@ -211,6 +230,7 @@ func listRegionTestApp(t *testing.T) (*fiber.App, *gorm.DB, database.User, datab
 	app.Get("/partials/libraries/:id/browse", libraries.BrowseTracks)
 	app.Get("/api/libraries/form", libraries.GetForm)
 	app.Post("/api/libraries", libraries.CreateLibrary)
+	app.Patch("/api/libraries/:id", libraries.UpdateLibrary)
 	app.Post("/api/libraries/:id/adopt", libraries.AdoptLibrary)
 	app.Post("/api/libraries/:id/scan", libraries.TriggerScan)
 	app.Post("/api/libraries/:id/enrich", libraries.TriggerEnrich)
@@ -220,6 +240,7 @@ func listRegionTestApp(t *testing.T) (*fiber.App, *gorm.DB, database.User, datab
 	app.Get("/partials/schedules", schedules.RenderSchedulesPartial)
 	app.Get("/api/schedules/form", schedules.GetForm)
 	app.Post("/api/schedules", schedules.Create)
+	app.Patch("/api/schedules/:id", schedules.Update)
 	app.Patch("/api/schedules/:id/toggle", schedules.Toggle)
 	app.Delete("/api/schedules/:id", schedules.Delete)
 
@@ -230,8 +251,15 @@ func listRegionTestApp(t *testing.T) (*fiber.App, *gorm.DB, database.User, datab
 	app.Get("/api/watchlists/form", watchlists.GetForm)
 	app.Get("/api/watchlists/:id/preview", preview.GetPreview)
 	app.Post("/api/watchlists/:id/sync", watchlists.SyncWatchlist)
+	app.Patch("/api/watchlists/:id", watchlists.UpdateWatchlist)
 	app.Patch("/api/watchlists/:id/toggle", watchlists.ToggleWatchlist)
 	app.Delete("/api/watchlists/:id", watchlists.DeleteWatchlist)
+
+	artistMusicBrainz := services.NewMusicBrainzService(nil)
+	artistTracking := services.NewArtistTrackingService(db, artistMusicBrainz)
+	artists := NewArtistsHandler(db, artistTracking, artistMusicBrainz)
+	app.Get("/partials/artists", artists.RenderPartial)
+	app.Delete("/api/artists/:id", artists.Delete)
 
 	return app, db, user, watchlist, library, playlist, schedule
 }
@@ -280,6 +308,47 @@ func renderedControls(t *testing.T, source string) []renderedHTMXControl {
 		}
 		return ""
 	}
+	formValues := func(form *html.Node) map[string]string {
+		values := map[string]string{}
+		var walk func(*html.Node)
+		walk = func(node *html.Node) {
+			if node.Type == html.ElementNode {
+				name := attr(node, "name")
+				switch node.Data {
+				case "input":
+					inputType := strings.ToLower(attr(node, "type"))
+					if name == "" || inputType == "submit" || inputType == "button" || inputType == "reset" || inputType == "file" {
+						return
+					}
+					if inputType == "checkbox" || inputType == "radio" {
+						if !hasHTMLAttr(node, "checked") {
+							return
+						}
+						value := attr(node, "value")
+						if value == "" {
+							value = "on"
+						}
+						values[name] = value
+					} else {
+						values[name] = attr(node, "value")
+					}
+				case "select":
+					if name != "" {
+						values[name] = selectedValue(node)
+					}
+				case "textarea":
+					if name != "" {
+						values[name] = text(node)
+					}
+				}
+			}
+			for child := node.FirstChild; child != nil; child = child.NextSibling {
+				walk(child)
+			}
+		}
+		walk(form)
+		return values
+	}
 
 	var controls []renderedHTMXControl
 	var walk func(*html.Node)
@@ -306,6 +375,9 @@ func renderedControls(t *testing.T, source string) []renderedHTMXControl {
 						var values map[string]string
 						require.NoErrorf(t, json.Unmarshal([]byte(raw), &values), "control %q has invalid/non-object hx-vals: %s", ctl.label, raw)
 						ctl.values = values
+					}
+					if node.Data == "form" {
+						ctl.values = formValues(node)
 					}
 					if node.Data == "select" {
 						ctl.isSelect = true
@@ -454,6 +526,7 @@ func assertControlResponseTarget(t *testing.T, ctl renderedHTMXControl, response
 		pairs["#job-logs-container"] = []string{"innerHTML"}
 	case classHas(class, "scan-status"):
 		pairs["#notice"] = []string{"innerHTML"}
+		pairs["#browse-scan-status"] = []string{"innerHTML"}
 	case classHas(class, "console-entry"):
 		pairs["#notice"] = []string{"innerHTML"}
 	case classHas(class, "watchlists-region"):
@@ -470,8 +543,10 @@ func assertControlResponseTarget(t *testing.T, ctl renderedHTMXControl, response
 		pairs["#modal-container"] = []string{"innerHTML"}
 	case classHas(class, "schedule-card") && id != "":
 		pairs["#"+id] = []string{"outerHTML"}
-	case strings.HasPrefix(strings.TrimSpace(response), "<p class=\"text-secondary\">"):
+	case root.Data == "p" && classHas(class, "text-secondary"):
 		pairs["#job-logs-container"] = []string{"innerHTML"}
+	case classHas(class, "artists-region"):
+		pairs["#artists-region"] = []string{"innerHTML"}
 	case classHas(class, "artist-card") && id != "":
 		pairs["#"+id] = []string{"outerHTML"}
 	default:
@@ -544,6 +619,17 @@ func assertRenderedControlSet(t *testing.T, controls []renderedHTMXControl, want
 		assert.Containsf(t, got, label, "rendered control %q was not parsed/covered; found %v", label, got)
 	}
 	require.NotEmpty(t, controls, "the renderer must expose HTMX controls or this contract is vacuous")
+}
+
+func renderedFormMutation(t *testing.T, source string) renderedHTMXControl {
+	t.Helper()
+	for _, ctl := range renderedControls(t, source) {
+		if ctl.method == "POST" || ctl.method == "PATCH" || ctl.method == "PUT" {
+			return ctl
+		}
+	}
+	require.Fail(t, "the rendered form must declare a mutating HTMX request")
+	return renderedHTMXControl{}
 }
 
 func testPlaylistRegionControls(t *testing.T) {
@@ -671,6 +757,67 @@ func testJobsRegionControls(t *testing.T) {
 	}
 }
 
+func testArtistRegionControls(t *testing.T) {
+	app, db, user, _, _, _, _ := listRegionTestApp(t)
+	var profile database.QualityProfile
+	require.NoError(t, db.Where("is_default = ?", true).First(&profile).Error)
+	artist := database.MonitoredArtist{
+		MusicBrainzID: "region-contract-artist", Name: "Contract Artist",
+		QualityProfileID: profile.ID, OwnerUserID: &user.ID, Monitored: true,
+	}
+	require.NoError(t, db.Create(&artist).Error)
+
+	region, _ := issueRenderedControl(t, app, renderedHTMXControl{method: "GET", path: "/partials/artists"})
+	controls := renderedControls(t, region)
+	assertRenderedControlSet(t, controls, "Remove Contract Artist from monitoring")
+	var remove *renderedHTMXControl
+	for i := range controls {
+		if controls[i].method == "DELETE" {
+			remove = &controls[i]
+			break
+		}
+	}
+	require.NotNil(t, remove, "the rendered artist card must expose its Remove control")
+
+	body, requestURL := issueRenderedControl(t, app, *remove)
+	assertControlResponseTarget(t, *remove, body)
+	request, err := url.Parse(requestURL)
+	require.NoError(t, err)
+	assert.Equal(t, "/api/artists/"+artist.ID.String(), request.Path,
+		"Remove must address the artist card that rendered the control")
+	var remaining int64
+	require.NoError(t, db.Model(&database.MonitoredArtist{}).Where("id = ?", artist.ID).Count(&remaining).Error)
+	assert.Zero(t, remaining, "Remove must delete the artist named by its URL")
+	responseRegion := responseRoot(t, body)
+	assert.True(t, classHas(htmlAttr(responseRegion, "class"), "artists-region"),
+		"the response root must be the complete region targeted by Remove")
+	regionCount := 0
+	removedArtistCount := 0
+	var responseText strings.Builder
+	var walkResponse func(*html.Node)
+	walkResponse = func(node *html.Node) {
+		if node.Type == html.ElementNode {
+			if classHas(htmlAttr(node, "class"), "artists-region") {
+				regionCount++
+			}
+			if htmlAttr(node, "id") == "artist-"+artist.ID.String() {
+				removedArtistCount++
+			}
+		}
+		if node.Type == html.TextNode {
+			responseText.WriteString(node.Data)
+			responseText.WriteByte(' ')
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walkResponse(child)
+		}
+	}
+	walkResponse(responseRegion)
+	assert.Equal(t, 1, regionCount, "the replacement response must contain one complete artists region")
+	assert.Zero(t, removedArtistCount, "the replacement region must not render the artist it removed")
+	assert.Contains(t, responseText.String(), "No artists being monitored")
+}
+
 func testLibraryRegionControls(t *testing.T) {
 	app, db, user, _, library, _, _ := listRegionTestApp(t)
 	response, _ := issueRenderedControl(t, app, renderedHTMXControl{method: "GET", path: "/partials/libraries"})
@@ -702,6 +849,23 @@ func testLibraryRegionControls(t *testing.T) {
 			if strings.Contains(requestURL, "?id=") {
 				assert.Contains(t, body, `name="id" value="`+library.ID.String()+`"`, "edit form must carry the library ID from the control query")
 				assert.Contains(t, body, library.Path, "edit form must load the library identified by the control")
+				form := renderedFormMutation(t, body)
+				assert.Equal(t, "PATCH", form.method)
+				assert.Equal(t, "/api/libraries/"+library.ID.String(), form.path)
+				require.Contains(t, form.values, "name")
+				require.Contains(t, form.values, "path")
+				editedName := "Edited " + library.Name
+				form.values["name"] = editedName
+				editBody, editURL := issueRenderedControl(t, app, form)
+				assertControlResponseTarget(t, form, editBody)
+				editRequest, err := url.Parse(editURL)
+				require.NoError(t, err)
+				assert.Equal(t, "/api/libraries/"+library.ID.String(), editRequest.Path)
+				var updated database.Library
+				require.NoError(t, db.First(&updated, "id = ?", library.ID).Error)
+				assert.Equal(t, editedName, updated.Name, "the rendered form's name must update the library named by its URL")
+				assert.Contains(t, editBody, editedName)
+				library.Name = editedName
 			}
 		case ctl.method == "DELETE" && strings.Contains(requestURL, "/api/libraries/"):
 			resourceID := strings.TrimPrefix(requestURL, "/api/libraries/")
@@ -745,6 +909,34 @@ func testLibraryRegionControls(t *testing.T) {
 	require.NoError(t, db.First(&claimed, "id = ?", adoptedID).Error)
 	require.NotNil(t, claimed.OwnerUserID)
 	assert.Equal(t, user.ID, *claimed.OwnerUserID, "the button's URL must identify the row the handler applies adoption to")
+}
+
+func testLibraryBrowseScanNow(t *testing.T) {
+	app, db, _, _, library, _, _ := listRegionTestApp(t)
+	browse, _ := issueRenderedControl(t, app, renderedHTMXControl{
+		method: "GET", path: "/partials/libraries/" + library.ID.String() + "/browse",
+	})
+	controls := renderedControls(t, browse)
+	assertRenderedControlSet(t, controls, "Scan library "+library.Name)
+	var scanNow *renderedHTMXControl
+	for i := range controls {
+		if controls[i].target == "#browse-scan-status" {
+			scanNow = &controls[i]
+			break
+		}
+	}
+	require.NotNil(t, scanNow, "an empty library browser must expose its nested Scan now control")
+
+	body, requestURL := issueRenderedControl(t, app, *scanNow)
+	assertControlResponseTarget(t, *scanNow, body)
+	request, err := url.Parse(requestURL)
+	require.NoError(t, err)
+	assert.Equal(t, "/api/libraries/"+library.ID.String()+"/scan", request.Path)
+	assert.Contains(t, body, "Scan triggered for library "+library.Name)
+	var jobs int64
+	require.NoError(t, db.Model(&database.Job{}).
+		Where("scope_id = ? AND job_type = ?", library.ID.String(), "scan").Count(&jobs).Error)
+	assert.EqualValues(t, 1, jobs, "Scan now must queue work for the library whose browse partial rendered it")
 }
 
 func testScheduleRegionControls(t *testing.T) {
@@ -819,6 +1011,20 @@ func testScheduleRegionControls(t *testing.T) {
 					assert.Contains(t, body, `value="`+selectedSchedule.LibraryID.String()+`" selected`,
 						"edit form must select that schedule's library")
 				}
+				form := renderedFormMutation(t, body)
+				assert.Equal(t, "PATCH", form.method)
+				assert.Equal(t, "/api/schedules/"+scheduleID, form.path)
+				require.Contains(t, form.values, "cron_expr")
+				editedCron := "15 4 * * *"
+				form.values["cron_expr"] = editedCron
+				editBody, editURL := issueRenderedControl(t, app, form)
+				assertControlResponseTarget(t, form, editBody)
+				editRequest, err := url.Parse(editURL)
+				require.NoError(t, err)
+				assert.Equal(t, "/api/schedules/"+scheduleID, editRequest.Path)
+				var updated database.Schedule
+				require.NoError(t, db.First(&updated, "id = ?", scheduleID).Error)
+				assert.Equal(t, editedCron, updated.CronExpr, "the rendered form's cron expression must update the schedule named by its URL")
 			}
 		}
 		if ctl.method == "DELETE" && strings.Contains(requestURL, "/api/schedules/") {
