@@ -33,6 +33,9 @@ SLSKD_URL = "http://localhost:5030"
 [tools]
 # CI, Docker and go.mod pin 1.27.5 together; this pin agrees with them.
 go = "1.27.5"
+# Tests skip without ffmpeg/ffprobe (AGENTS.md); declare so agent
+# shells and fresh checkouts get them without global config.
+ffmpeg = "latest"
 
 [tasks.vet]
 description = "go vet over the whole module (run before every PR)"
@@ -72,3 +75,7 @@ run = "env -u JWT_SECRET -u SUBSONIC_PASSWORD -u SLSKD_API_KEY -u POSTGRES_PASSW
 description = "Repo validation script (PowerShell wrapper on Windows: scripts/validate.ps1)"
 run = "bash scripts/validate.sh"
 run_windows = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate.ps1"
+
+[tasks.check]
+description = "Pre-PR gate: vet, CI test set, repo validation"
+depends = ["vet", "test", "validate"]

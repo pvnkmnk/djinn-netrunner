@@ -24,6 +24,8 @@ DJI-690 startScan false-success, DJI-705 loopback-bind.
 
 ## Setup & commands
 
+Run `mise status` first: it lists this project's tools, tasks, and env (declared in `mise.toml`); `mise run check` is the pre-PR gate.
+
 ```bash
 cp .env.example .env  # DATABASE_URL, SLSKD_API_KEY; JWT_SECRET recommended
 cd backend && go mod download && go vet ./...  # vet before every PR
