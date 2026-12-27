@@ -37,7 +37,7 @@ govulncheck ./...  # pinned install, never @latest (docs/go.md)
 ```
 
 **mise tasks are the canonical wrappers** — `vet`, `test`, `test:all`,
-`build`, `integration`, `smoke`, `e2e`, `validate` — they set env
+`build`, `server`, `worker`, `integration`, `smoke`, `e2e`, `validate` — they set env
 asset paths/`ENVIRONMENT` correctly; prefer them over raw `go`
 invocations. Setup detail: README Development Setup (PR #402).
 `CONFIG_ENV` selects `config.<env>.yaml`; compose pins mode per deploy

@@ -13,22 +13,13 @@
 #     -- mise run <task>` puts them in the environment; the plain task still runs
 #     without them for everything that does not need a secret.
 
-[env]
-ENVIRONMENT = "development"
-# CONFIG_ENV is deliberately absent: config.Load falls back to ENVIRONMENT
-# when it is unset, and an unconditional value here would override that
-# fallback everywhere - including under `mise run test`, where
-# TestLoad_ConfigEnvDefaultsToEnvironment sets ENVIRONMENT=testenv and
-# expects ConfigEnv to follow it.
-PORT = "8080"
-# These paths are anchored at the repo root ({{ config_root }}): the server
-# runs from backend/, so repo-root-relative paths would resolve underneath
-# it instead.
-MUSIC_LIBRARY = "{{ config_root }}/music_library"
-TEMPLATES_PATH = "{{ config_root }}/ops/web/templates"
-STATIC_FILES_PATH = "{{ config_root }}/ops/web/static"
-SUBSONIC_ENABLED = "true"
-SLSKD_URL = "http://localhost:5030"
+# No project [env]: runtime variables (ENVIRONMENT, PORT, asset paths,
+# SUBSONIC_ENABLED, SLSKD_URL) live on the server/worker tasks below.
+# A project-wide [env] leaks into every mise task, the go shim, and --
+# via the coding-agent plugin -- every agent shell command, which
+# breaks internal/config tests that expect a clean environment.
+# CONFIG_ENV stays deliberately absent everywhere: config.Load falls
+# back to ENVIRONMENT when it is unset.
 
 [tools]
 # CI, Docker and go.mod pin 1.27.5 together; this pin agrees with them.
@@ -75,6 +66,20 @@ run = "env -u JWT_SECRET -u SUBSONIC_PASSWORD -u SLSKD_API_KEY -u POSTGRES_PASSW
 description = "Repo validation script (PowerShell wrapper on Windows: scripts/validate.ps1)"
 run = "bash scripts/validate.sh"
 run_windows = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate.ps1"
+
+[tasks.server]
+description = "Run the web API + console from source (host-run; secrets via fnox exec --)"
+# Runtime env lives here, not in a project [env] (see top of file).
+# Paths are anchored at the repo root ({{ config_root }}): the server
+# runs from backend/, so repo-root-relative paths would resolve
+# underneath it instead.
+env = { ENVIRONMENT = "development", PORT = "8080", MUSIC_LIBRARY = "{{ config_root }}/music_library", TEMPLATES_PATH = "{{ config_root }}/ops/web/templates", STATIC_FILES_PATH = "{{ config_root }}/ops/web/static", SUBSONIC_ENABLED = "true", SLSKD_URL = "http://localhost:5030" }
+run = "go -C backend run ./cmd/server"
+
+[tasks.worker]
+description = "Run the background acquisition worker from source (host-run; secrets via fnox exec --)"
+env = { ENVIRONMENT = "development", PORT = "8080", MUSIC_LIBRARY = "{{ config_root }}/music_library", TEMPLATES_PATH = "{{ config_root }}/ops/web/templates", STATIC_FILES_PATH = "{{ config_root }}/ops/web/static", SUBSONIC_ENABLED = "true", SLSKD_URL = "http://localhost:5030" }
+run = "go -C backend run ./cmd/worker"
 
 [tasks.check]
 description = "Pre-PR gate: vet, CI test set, repo validation"

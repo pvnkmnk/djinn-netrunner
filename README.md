@@ -121,7 +121,7 @@ is a one-line wrapper around a plain `go` command.
 git clone https://github.com/pvnkmnk/djinn-netrunner.git
 cd djinn-netrunner
 
-# With mise (recommended): fetches the pinned Go and activates the repo env
+# With mise (recommended): fetches the pinned Go and ffmpeg
 mise trust
 mise install
 ```
@@ -163,12 +163,12 @@ provides — a reachable `DATABASE_URL` (the Compose `postgres` hostname only
 resolves inside the Compose network; from the host use its published port or
 a local PostgreSQL/SQLite) and repo-root asset paths
 (`TEMPLATES_PATH`/`STATIC_FILES_PATH`, whose defaults are relative to the
-working directory and miss under `backend/`). The mise env in `mise.toml`
-sets the asset paths for you; secrets come from fnox (below):
+working directory and miss under `backend/`). The `server`/`worker` mise tasks
+set the asset paths for you; secrets come from fnox (below):
 
 ```bash
-fnox exec -- go -C backend run ./cmd/server    # web API + console
-fnox exec -- go -C backend run ./cmd/worker    # background acquisition worker
+fnox exec -- mise run server    # web API + console
+fnox exec -- mise run worker    # background acquisition worker
 go -C backend run ./cmd/cli --help
 go -C backend run ./cmd/agent     # MCP server (stdio)
 ```
