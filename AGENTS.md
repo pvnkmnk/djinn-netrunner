@@ -26,6 +26,8 @@ DJI-690 startScan false-success, DJI-705 loopback-bind.
 
 Run `mise status` first: it lists this project's tools, tasks, and env (declared in `mise.toml`); `mise run check` is the pre-PR gate.
 
+Host-run: `fnox exec -- mise run server` (web API + console) / `fnox exec -- mise run worker` (background acquisition worker). fnox injects secrets into that one process only; runtime env rides the `server`/`worker` task, and project `[env]` is intentionally empty so agent and test shells stay clean.
+
 ```bash
 cp .env.example .env  # DATABASE_URL, SLSKD_API_KEY; JWT_SECRET recommended
 cd backend && go mod download && go vet ./...  # vet before every PR
