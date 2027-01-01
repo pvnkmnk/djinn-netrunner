@@ -258,6 +258,10 @@ func (h *ArtistsHandler) Delete(c fiber.Ctx) error {
 	}
 
 	if isHTMXRequest(c) {
+		// Keep the full-region response and its existing swap contract. After it
+		// settles, the partial asks HTMX for a canonical region again so a late
+		// earlier Remove snapshot cannot remain visible after overlapping Removes.
+		c.Set("HX-Trigger-After-Settle", "artists-updated")
 		return h.RenderPartial(c)
 	}
 	return c.JSON(fiber.Map{"status": "deleted"})
