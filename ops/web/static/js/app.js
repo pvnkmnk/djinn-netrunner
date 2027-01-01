@@ -209,7 +209,8 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     document.body.addEventListener('htmx:afterRequest', function (evt) {
-        clearRequestIndicator(evt.detail && evt.detail.elt);
+        const detail = evt.detail || {};
+        clearRequestIndicator(detail.elt);
     });
 
     // Listen for HTMX modal trigger headers

@@ -243,6 +243,7 @@ test.describe('Artists Feature (DJI-428)', () => {
     await remove.click();
     const response = await deleteResponse;
     expect(response.status()).toBe(200);
+    expect(response.headers()['hx-trigger-after-settle']).toBe('artists-updated');
     const removeMarkup = await response.text();
     const removeShape = await page.evaluate(({ markup, artistID }) => {
       const doc = new DOMParser().parseFromString(markup, 'text/html');
@@ -263,5 +264,108 @@ test.describe('Artists Feature (DJI-428)', () => {
     await expect(page.locator(`#artist-${id}`)).toHaveCount(0);
     await expect(page.locator('#artists-region > .artists-region')).toHaveCount(1);
     await expect(page.locator('#artists-region .artists-region .artists-region')).toHaveCount(0);
+    await expect(page.locator('#artists-region .empty-state')).toHaveText('No artists being monitored');
+    await expect(page.locator('#artists-region .text-secondary')).toHaveText('Add an artist using the button above to track new releases.');
+  });
+
+  test('13. Overlapping Remove responses cannot restore an artist removed by a later request', async ({ authenticatedPage: page }) => {
+    const firstID = await createArtistViaAPI(page, 'Death');
+    const laterID = await createArtistViaAPI(page, 'Napalm Death');
+    await page.goto('/artists');
+    const firstCard = page.locator(`#artist-${firstID}`);
+    const laterCard = page.locator(`#artist-${laterID}`);
+    await expect(firstCard).toBeVisible();
+    await expect(laterCard).toBeVisible();
+
+    let captureFirstResponse!: () => void;
+    const firstResponseCaptured = new Promise<void>(resolve => { captureFirstResponse = resolve; });
+    let releaseFirstResponse!: () => void;
+    const firstResponseRelease = new Promise<void>(resolve => { releaseFirstResponse = resolve; });
+    let firstResponseBody = '';
+
+    await page.route('**/api/artists/*', async route => {
+      const request = route.request();
+      if (request.method() !== 'DELETE') {
+        await route.continue();
+        return;
+      }
+
+      const response = await route.fetch();
+      if (request.url().endsWith(`/api/artists/${firstID}`)) {
+        firstResponseBody = await response.text();
+        captureFirstResponse();
+        await firstResponseRelease;
+      }
+      await route.fulfill({ response });
+    });
+
+    const firstBrowserResponse = page.waitForResponse(response =>
+      response.request().method() === 'DELETE' && response.url().endsWith(`/api/artists/${firstID}`)
+    );
+
+    try {
+      page.once('dialog', dialog => dialog.accept());
+      await firstCard.locator('button[aria-label^="Remove"]').click();
+      await firstResponseCaptured;
+
+      const staleSnapshotShape = await page.evaluate(({ markup, removedID, stillMonitoredID }) => {
+        const doc = new DOMParser().parseFromString(markup, 'text/html');
+        const root = doc.body.firstElementChild;
+        return {
+          rootIsArtistsRegion: root?.classList.contains('artists-region') ?? false,
+          artistsRegionCount: doc.querySelectorAll('.artists-region').length,
+          firstArtistCount: doc.querySelectorAll(`#artist-${removedID}`).length,
+          laterArtistCount: doc.querySelectorAll(`#artist-${stillMonitoredID}`).length
+        };
+      }, { markup: firstResponseBody, removedID: firstID, stillMonitoredID: laterID });
+      expect(staleSnapshotShape).toEqual({
+        rootIsArtistsRegion: true,
+        artistsRegionCount: 1,
+        firstArtistCount: 0,
+        laterArtistCount: 1
+      });
+
+      const laterBrowserResponse = page.waitForResponse(response =>
+        response.request().method() === 'DELETE' && response.url().endsWith(`/api/artists/${laterID}`)
+      );
+      const laterCanonicalRefresh = page.waitForResponse(response =>
+        response.request().method() === 'GET' && response.url().endsWith('/partials/artists')
+      );
+      page.once('dialog', dialog => dialog.accept());
+      await laterCard.locator('button[aria-label^="Remove"]').click();
+      const laterResponse = await laterBrowserResponse;
+      expect(laterResponse.status()).toBe(200);
+      expect(laterResponse.headers()['hx-trigger-after-settle']).toBe('artists-updated');
+      const laterRefresh = await laterCanonicalRefresh;
+      expect(laterRefresh.status()).toBe(200);
+      await expect(page.locator('#artists-region [id^="artist-"]')).toHaveCount(0);
+      await expect(page.locator('#artists-region .empty-state')).toHaveText('No artists being monitored');
+
+      const finalCanonicalRefresh = page.waitForResponse(response =>
+        response.request().method() === 'GET' && response.url().endsWith('/partials/artists')
+      );
+      releaseFirstResponse();
+      const firstResponse = await firstBrowserResponse;
+      expect(firstResponse.status()).toBe(200);
+      expect(firstResponse.headers()['hx-trigger-after-settle']).toBe('artists-updated');
+      const finalRefresh = await finalCanonicalRefresh;
+      expect(finalRefresh.status()).toBe(200);
+      const finalMarkup = await finalRefresh.text();
+      expect(finalMarkup).toContain('No artists being monitored');
+      expect(finalMarkup).toContain('Add an artist using the button above to track new releases.');
+      await expect(page.locator('#artists-region [id^="artist-"]')).toHaveCount(0);
+      await expect(page.locator('#artists-region > .artists-region')).toHaveCount(1);
+      await expect(page.locator('#artists-region .empty-state')).toHaveText('No artists being monitored');
+      await expect(page.locator('#artists-region .text-secondary')).toHaveText('Add an artist using the button above to track new releases.');
+
+      const persistedArtists = await listArtists(page);
+      expect(persistedArtists.status()).toBe(200);
+      const persistedIDs = (await persistedArtists.json()).map((artist: any) => artist.ID);
+      expect(persistedIDs).not.toContain(firstID);
+      expect(persistedIDs).not.toContain(laterID);
+    } finally {
+      releaseFirstResponse();
+      await page.unroute('**/api/artists/*');
+    }
   });
 });

@@ -14,4 +14,10 @@
     <p class="text-secondary">Add an artist using the button above to track new releases.</p>
     {% endfor %}
     </div>
+    <div hidden
+         hx-get="/partials/artists"
+         hx-trigger="artists-updated from:body"
+         hx-target="#artists-region"
+         hx-swap="innerHTML"
+         hx-sync="#artists-region:replace"></div>
 </div>
